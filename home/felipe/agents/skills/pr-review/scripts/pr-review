@@ -3,16 +3,21 @@
 
 Run inside a checkout of the PR's repository:
 
-    pr-review [PR number or URL] [--builder CLASS] [--job auto|reasoning|product]
+    pr-review [PR number or URL] [--job auto|reasoning|product]
     pr-review --local [--base REF]      review committed work on HEAD, print only
 
-The reviewer comes from the model buckets: Reasoning for code, Product for
-changes that are mostly UI. Weekly allowance on each subscription decides
-between the Anthropic and OpenAI candidates. The reviewer reads the PR head in
-a temporary worktree, read-only, and its findings are posted as one GitHub
-review with inline comments.
+Fable reviews. Neon takes over when the Anthropic weekly allowance is at 30%
+or less, or when Fable does not finish. The job sets what the reviewer looks
+for: Reasoning for code, Product for changes that are mostly UI. The reviewer
+reads the PR head in a temporary worktree, read-only, and its findings are
+posted as one GitHub review with inline comments.
 
-Exit status: 0 no findings, 1 findings to handle, 2 the review did not run.
+A PR gets at most two reviews: a full one, then one follow-up after fixes that
+reports only blocker and major findings. Later heads are not reviewed unless
+--force is passed. Fable runs at medium or high effort, never above.
+
+Exit status: 0 no findings, or the PR already had its two reviews and this
+head was skipped; 1 findings to handle; 2 the review did not run.
 """
 
 import argparse
@@ -32,19 +37,27 @@ sys.dont_write_bytecode = True  # keep the skill directory free of __pycache__
 THRESHOLD = 30.0  # percent of the weekly allowance remaining
 REVIEW_TIMEOUT = 45 * 60
 MAX_FINDINGS = 15
+MAX_ROUNDS = 2  # reviewed heads per PR: the full review and one follow-up
+FOLLOW_UP_SEVERITIES = ("blocker", "major")
+FABLE_EFFORTS = ("medium", "high")  # Fable never runs above high
 MARKER = "<!-- pr-review:{sha} findings={count} -->"
 MARKER_PATTERN = re.compile(r"<!-- pr-review:([0-9a-f]{40}) findings=(\d+) -->")
-API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY")
+API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY")
 SEVERITIES = ("blocker", "major", "minor", "nit")
 
-# Bucket order from the global model table: (class, provider, effort).
-# Astra closes the Product list so a low Anthropic allowance has somewhere to go.
-CANDIDATES = {
-    "reasoning": [("astra", "openai", "high"), ("fable", "anthropic", "high")],
-    "product": [("fable", "anthropic", "high"), ("opus", "anthropic", "xhigh"),
-                ("astra", "openai", "high")],
+# Reviewers in order of preference: (class, provider, effort). Review is a
+# Reasoning or Product job, and Fable holds both buckets. Neon is the fallback.
+CANDIDATES = [("fable", "anthropic", "high"), ("neon", "google", "xhigh")]
+PROVIDER_NAMES = {"anthropic": "Anthropic", "google": "Google"}
+# Settings for a Neon review, applied to that run only. The deny rules make it
+# read-only, reads outside the workspace are refused, and a spent allowance
+# never falls through to paid AI credits or a metered API key.
+AGY_SETTINGS = {
+    "agentMode": "", "toolPermission": "request-review",
+    "allowNonWorkspaceAccess": False, "useG1Credits": False, "modelProvider": "",
+    "permissions": {"deny": ["write_file(*)", "command(*)", "read_url(*)",
+                             "execute_url(*)", "mcp(*)"]},
 }
-PROVIDER_NAMES = {"anthropic": "Anthropic", "openai": "OpenAI"}
 UI_SUFFIXES = {".tsx", ".jsx", ".vue", ".svelte", ".astro", ".css", ".scss", ".sass",
                ".less", ".html", ".mdx"}
 
@@ -99,7 +112,7 @@ How to review:
 - Do not repeat a point from `prior-comments.md` that the author answered with a
   sound reason or fixed. Raise it again only if the fix is wrong.
 - Report at most {max_findings} findings, most severe first. None is a valid result.
-
+{round_rule}
 Severity: `blocker` breaks production, loses data, or opens a security hole.
 `major` is a real bug or regression in a likely case. `minor` is a real problem
 in an unlikely case or a missing test for changed behavior. `nit` is optional.
@@ -119,6 +132,12 @@ FOCUS = {
                "unclear copy, inconsistent API or component design, and missing states "
                "(loading, empty, error), as well as plain correctness bugs.",
 }
+
+
+FOLLOW_UP_RULE = """- This is the follow-up review of a PR that was already reviewed. Report only
+  `blocker` and `major` findings: defects the fixes introduced, or serious ones
+  the earlier review missed. Leave out `minor` and `nit` findings.
+"""
 
 
 class ReviewError(Exception):
@@ -177,18 +196,14 @@ def remaining(usage, provider):
     return None if used is None else max(0.0, 100.0 - used)
 
 
-def order_candidates(job, usage, builder=None):
-    """Bucket candidates, best first, given weekly allowance and the builder.
+def order_candidates(usage):
+    """Reviewers, best first, given the weekly allowance on each subscription.
 
-    A provider above the threshold, or with no reading, keeps its bucket order.
+    A provider above the threshold, or with no reading, keeps its place.
     Providers at or below it move behind, fullest allowance first. A spent
-    allowance goes last. The builder's own model class is skipped when another
-    candidate exists, so the reviewer is not the author.
+    allowance goes last.
     """
-    candidates = CANDIDATES[job]
-    others = [item for item in candidates if item[0] != (builder or "").lower()]
-    if others:
-        candidates = others
+    candidates = CANDIDATES
 
     def rank(indexed):
         index, (_, provider, _) = indexed
@@ -204,7 +219,7 @@ def order_candidates(job, usage, builder=None):
 
 def describe_usage(usage):
     parts = []
-    for provider in ("anthropic", "openai"):
+    for provider in PROVIDER_NAMES:
         left = remaining(usage, provider)
         name = PROVIDER_NAMES[provider]
         parts.append(f"{name} weekly allowance unknown" if left is None
@@ -212,17 +227,15 @@ def describe_usage(usage):
     return ", ".join(parts)
 
 
-def explain_choice(job, chosen, usage, builder=None, failed=()):
+def explain_choice(chosen, usage, failed=()):
     model, provider, _ = chosen
-    preferred = CANDIDATES[job][0]
+    preferred = CANDIDATES[0]
     title = model.capitalize()
     if failed:
         names = " and ".join(name.capitalize() for name in failed)
         reason = f"{title} reviews because {names} did not finish"
     elif chosen == preferred:
-        reason = f"{title} is the {job.capitalize()} preference"
-    elif preferred[0] == (builder or "").lower():
-        reason = f"{title} reviews because {preferred[0].capitalize()} built the change"
+        reason = f"{title} is the review preference"
     else:
         left = remaining(usage, preferred[1])
         state = "spent" if left == 0 else f"at or below {THRESHOLD:.0f}%"
@@ -298,12 +311,6 @@ def claude_display(model_id):
     return f"Claude {parts[1].capitalize()} {version}".strip()
 
 
-def codex_display(slug):
-    """gpt-6-astra -> GPT-6 Astra"""
-    match = re.fullmatch(r"gpt-([\d.]+)-(\w+)", slug)
-    return f"GPT-{match[1]} {match[2].capitalize()}" if match else slug
-
-
 def extract_json(text):
     """The first JSON object in a model reply, with or without a code fence."""
     start = text.find("{")
@@ -322,6 +329,9 @@ def run_claude(usage_module, model, effort, prompt, workdir):
     claude = usage_module.find_cli("claude")
     if not claude:
         raise ReviewError("claude CLI not found")
+    if effort not in FABLE_EFFORTS:
+        raise ReviewError(f"{model.capitalize()} runs at {' or '.join(FABLE_EFFORTS)} "
+                          f"effort, not {effort}")
     # --restricted confines the file tools to the workspace; --safe-mode keeps
     # the user's hooks and global instructions out of the review. The tool list
     # is read-only, so no permission mode is needed.
@@ -346,45 +356,49 @@ def run_claude(usage_module, model, effort, prompt, workdir):
     return review, claude_display(model_id) if model_id else f"Claude {model.capitalize()}"
 
 
-def run_codex(usage_module, model, effort, prompt, workdir):
-    codex = usage_module.find_cli("codex")
-    if not codex:
-        raise ReviewError("codex CLI not found")
-    if not usage_module.codex_on_subscription(codex):
-        raise ReviewError("codex is not signed in with the ChatGPT subscription")
-    codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
-    slug = usage_module.newest_codex_slug(usage_module.codex_models(codex_home), model)
-    if not slug:
-        raise ReviewError(f"no listed Codex model for class {model}")
-    schema_file, out_file = workdir / "schema.json", workdir / "review.json"
+def run_agy(usage_module, model, effort, prompt, workdir):
+    listing = usage_module.run_agy(["models"], 60)
+    if listing is None:
+        raise ReviewError("agy CLI not found or not responding")
+    found = usage_module.newest_agy_model(listing.stdout, model, effort)
+    if not found:
+        detail = (listing.stderr or listing.stdout).strip()[-200:]
+        raise ReviewError(f"agy lists no {model} model at {effort} effort: {detail}")
+    slug, display = found
+    # agy takes its prompt as an argument, and a PR description can outgrow
+    # one, so the prompt goes in a file the reviewer reads first.
+    (workdir / "prompt.md").write_text(prompt)
+    schema_file = workdir / "schema.json"
     schema_file.write_text(json.dumps(SCHEMA))
-    out_file.unlink(missing_ok=True)
-    # A permission profile that can read the workspace and the system basics,
-    # not the home directory. Codex's own install must stay readable to run.
-    package = Path(codex).resolve()
-    for parent in package.parents:
-        if parent.name == "node_modules":
-            package = parent
-            break
-    else:
-        package = package.parent
-    profile = ('permissions.review.filesystem={":minimal"="read",'
-               '":project_roots"={"."="read"},' + json.dumps(str(package)) + '="read"}')
     result = run(
-        [codex, "exec", "-m", slug, "-c", f'model_reasoning_effort="{effort}"',
-         "-c", profile, "-c", 'default_permissions="review"',
-         # No connected accounts, plugins, or web: the reviewer reads files only.
-         "--disable", "apps", "--disable", "plugins", "-c", 'web_search="disabled"',
-         "--skip-git-repo-check", "--ignore-user-config",
-         "-C", str(workdir), "--output-schema", str(schema_file),
-         "-o", str(out_file), "-"],
-        cwd=workdir, stdin=prompt, timeout=REVIEW_TIMEOUT, check=False)
-    if result.returncode or not out_file.exists():
-        raise ReviewError(f"codex failed: {(result.stderr or result.stdout).strip()[-400:]}")
-    return extract_json(out_file.read_text()), codex_display(slug)
+        [usage_module.find_cli("agy"), "--model", slug,
+         "--settings", json.dumps(AGY_SETTINGS), "--disable-slash-commands",
+         "--output-format", "json", "--json-schema", str(schema_file),
+         "--print-timeout", f"{REVIEW_TIMEOUT}s",
+         "-p=Read prompt.md in the current directory and follow it exactly."],
+        # An empty stdin: agy must not wait on, or read, the caller's own.
+        cwd=workdir, stdin="", timeout=REVIEW_TIMEOUT + 60, check=False)
+    return agy_review(result.stdout, result.stderr, result.returncode), display
 
 
-def clean_review(review):
+def agy_review(stdout, stderr, returncode):
+    """The review from agy's JSON envelope; raises unless the run succeeded."""
+    try:
+        output = json.loads(stdout)
+        if not isinstance(output, dict):
+            raise ValueError
+    except ValueError:
+        raise ReviewError(f"agy gave no result: {(stderr or stdout).strip()[-400:]}")
+    if returncode or output.get("status") != "SUCCESS":
+        detail = output.get("error") or output.get("status") or stderr
+        raise ReviewError(f"agy failed: {str(detail).strip()[-400:]}")
+    review = output.get("structured_output")
+    if not isinstance(review, dict):
+        review = extract_json(str(output.get("response", "")))
+    return review
+
+
+def clean_review(review, severities=SEVERITIES):
     if not isinstance(review, dict) or not isinstance(review.get("summary"), str) \
             or not review["summary"].strip() or not isinstance(review.get("findings"), list):
         raise ReviewError("reviewer output is missing its summary or findings")
@@ -394,7 +408,10 @@ def clean_review(review):
         if not isinstance(item, dict) or not str(item.get("title") or "").strip() \
                 or not str(item.get("body") or "").strip():
             raise ReviewError("reviewer returned a finding without a title or body")
-        severity = item.get("severity") if item.get("severity") in SEVERITIES else "minor"
+        known = item.get("severity") in SEVERITIES
+        severity = item["severity"] if known else "minor"
+        if known and severity not in severities:
+            continue  # a follow-up keeps what blocks the merge, and any unknown label
         try:
             line = int(item.get("line") or 0)
         except (TypeError, ValueError):
@@ -408,17 +425,18 @@ def clean_review(review):
             "findings": findings[:MAX_FINDINGS]}
 
 
-def review_with(candidates, usage_module, prompt, workdir, effort=None):
+def review_with(candidates, usage_module, prompt, workdir, effort=None,
+                severities=SEVERITIES):
     errors = []
     for candidate in candidates:
         model, provider, bucket_effort = candidate
-        runner = run_claude if provider == "anthropic" else run_codex
-        print(f"Reviewing with {model.capitalize()} at {effort or bucket_effort} effort...",
-              file=sys.stderr)
+        runner = run_claude if provider == "anthropic" else run_agy
+        # --effort picks between Fable's two levels; the Neon fallback keeps its own.
+        level = effort if effort and provider == "anthropic" else bucket_effort
+        print(f"Reviewing with {model.capitalize()} at {level} effort...", file=sys.stderr)
         try:
-            review, display = runner(usage_module, model, effort or bucket_effort,
-                                     prompt, workdir)
-            return candidate, display, clean_review(review), errors
+            review, display = runner(usage_module, model, level, prompt, workdir)
+            return candidate, display, clean_review(review, severities), errors
         except Exception as error:  # any runner failure hands over to the next model
             errors.append(f"{model}: {error}")
             print(f"  {model} did not finish: {error}", file=sys.stderr)
@@ -435,7 +453,8 @@ def finding_text(finding):
     return f"**{finding['severity']}: {finding['title']}**\n\n{finding['body']}"
 
 
-def build_review(review, files, display, login, sha, job, why, inline=True):
+def build_review(review, files, display, login, sha, job, why, inline=True,
+                 follow_up=False):
     comments, loose = [], []
     for finding in review["findings"]:
         valid = finding["line"] in files.get(finding["path"], {}).get("lines", ())
@@ -452,7 +471,8 @@ def build_review(review, files, display, login, sha, job, why, inline=True):
     for finding in loose:
         where = f"`{finding['path']}:{finding['line']}`" if finding["path"] else "General"
         body += f"\n{where}\n\n{finding_text(finding)}\n"
-    body += f"\n{job.capitalize()} review of {sha[:7]}. {why}.\n" \
+    kind = "follow-up review (blocker and major findings only)" if follow_up else "review"
+    body += f"\n{job.capitalize()} {kind} of {sha[:7]}. {why}.\n" \
             f"{MARKER.format(sha=sha, count=count)}\n"
     return {"commit_id": sha, "event": "COMMENT", "body": body, "comments": comments}
 
@@ -511,16 +531,36 @@ def prior_comments(slug, number):
     return "\n".join(lines)
 
 
-def earlier_findings(slug, number, sha, login):
-    """Finding count of this user's review of this head, or None if there is none."""
+def earlier_reviews(slug, number, login):
+    """Finding count of this user's latest review of each head it reviewed."""
     raw = gh_api(f"repos/{slug}/pulls/{number}/reviews", "--paginate", "--jq",
                  ".[] | {body, commit_id, user: .user.login}")
-    count = None
-    for item in json_stream(raw):
+    return reviewed_heads(json_stream(raw), login)
+
+
+def plan_round(heads, sha, bypass=False):
+    """(exit status to stop with, or None to review; whether it is a follow-up).
+
+    `heads` maps each reviewed head to its finding count. A head is reviewed
+    once and a PR gets MAX_ROUNDS reviewed heads, unless `bypass` is set.
+    """
+    follow_up = bool(set(heads) - {sha})
+    if bypass:
+        return None, follow_up
+    if sha in heads:
+        return (1 if heads[sha] else 0), follow_up
+    if len(heads) >= MAX_ROUNDS:
+        return 0, follow_up
+    return None, follow_up
+
+
+def reviewed_heads(reviews, login):
+    heads = {}
+    for item in reviews:
         match = MARKER_PATTERN.search(item.get("body") or "")
-        if match and match[1] == sha == item.get("commit_id") and item.get("user") == login:
-            count = int(match[2])
-    return count
+        if match and match[1] == item.get("commit_id") and item.get("user") == login:
+            heads[match[1]] = int(match[2])
+    return heads
 
 
 def base_instructions(root, base, target):
@@ -560,14 +600,15 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pr", nargs="?", help="PR number or URL (default: current branch's PR)")
     parser.add_argument("--job", choices=("auto", "reasoning", "product"), default="auto")
-    parser.add_argument("--builder", help="model class that wrote the change, e.g. opus")
-    parser.add_argument("--effort", help="override the bucket's reasoning effort")
+    parser.add_argument("--effort", choices=FABLE_EFFORTS,
+                        help="Fable's reasoning effort (default: high)")
     parser.add_argument("--local", action="store_true",
                         help="review HEAD against --base and print; no PR needed")
     parser.add_argument("--base", help="base ref for --local (default: origin's default)")
     parser.add_argument("--dry-run", action="store_true", help="print instead of posting")
     parser.add_argument("--force", action="store_true",
-                        help="review even if this head was already reviewed")
+                        help="review even if this head was already reviewed, "
+                             "or the PR already had its two reviews")
     parser.add_argument("--allow-fork", action="store_true",
                         help="review a PR from another repository (untrusted content)")
     args = parser.parse_args()
@@ -590,6 +631,7 @@ def main():
             context = f"This is local branch work at {sha[:7]}, not yet a pull request.\n" \
                       f"Commits:\n{git('log', '--format=- %s', f'{base}..{sha}', cwd=root)}"
             comments = ""
+            follow_up = False
         else:
             slug, number = resolve_pr(args.pr, root)
             if repo_slug(root).lower() != slug.lower():
@@ -603,12 +645,17 @@ def main():
                 raise ReviewError("PR comes from a fork; its content is untrusted. "
                                   "Pass --allow-fork to review it anyway")
             login = json.loads(gh_api("user"))["login"]
-            earlier = None if args.force or args.dry_run else \
-                earlier_findings(slug, number, sha, login)
-            if earlier is not None:
-                print(f"PR #{number} head {sha[:7]} was already reviewed with {earlier} "
-                      f"finding{'s' if earlier != 1 else ''}; pass --force to review again.")
-                return 1 if earlier else 0
+            heads = earlier_reviews(slug, number, login)
+            stop, follow_up = plan_round(heads, sha, args.force or args.dry_run)
+            if stop is not None and sha in heads:
+                print(f"PR #{number} head {sha[:7]} was already reviewed with {heads[sha]} "
+                      f"finding{'s' if heads[sha] != 1 else ''}; pass --force to review again.")
+                return stop
+            if stop is not None:
+                print(f"PR #{number} already had its {MAX_ROUNDS} reviews, so head {sha[:7]} "
+                      "is not reviewed. Check your own fixes and move on; pass --force "
+                      "only if a fix was risky enough to need another look.")
+                return stop
             git("fetch", "--quiet", "origin", f"refs/pull/{number}/head", cwd=root)
             git("fetch", "--quiet", "origin", pr["base"]["ref"], cwd=root)
             base = git("merge-base", git("rev-parse", "FETCH_HEAD", cwd=root), sha, cwd=root)
@@ -626,12 +673,14 @@ def main():
 
         job = classify(files) if args.job == "auto" else args.job
         usage = usage_module.read_usage()
-        candidates = order_candidates(job, usage, args.builder)
+        candidates = order_candidates(usage)
         prompt = PROMPT.format(context=context, focus=FOCUS[job], max_findings=MAX_FINDINGS,
+                               round_rule=FOLLOW_UP_RULE if follow_up else "",
                                schema=json.dumps(SCHEMA, indent=2))
+        severities = FOLLOW_UP_SEVERITIES if follow_up else SEVERITIES
         chosen, display, review, errors = review_with(candidates, usage_module, prompt,
-                                                      workdir, args.effort)
-        why = explain_choice(job, chosen, usage, args.builder,
+                                                      workdir, args.effort, severities)
+        why = explain_choice(chosen, usage,
                              failed=[error.split(":")[0] for error in errors])
 
         print_findings(review, display, why)
@@ -640,12 +689,13 @@ def main():
             if current != sha:
                 raise ReviewError(f"the PR moved from {sha[:7]} to {current[:7]} during the "
                                   "review; nothing was posted. Run it again")
-            payload = build_review(review, files, display, login, sha, job, why)
+            payload = build_review(review, files, display, login, sha, job, why,
+                                   follow_up=follow_up)
             url, error = post_review(slug, number, payload, workdir)
             if not url and payload["comments"] and "422" in error:
                 # GitHub rejects the whole review when one line does not resolve.
                 payload = build_review(review, files, display, login, sha, job, why,
-                                       inline=False)
+                                       inline=False, follow_up=follow_up)
                 url, error = post_review(slug, number, payload, workdir)
             if not url:
                 raise ReviewError(f"review ran but could not be posted: {error}")
