@@ -20,6 +20,13 @@
     extraSetFlags = [ "--accept-routes" ];
   };
 
+  # Static fallback resolvers. tailscaled (resolvconf mode) snapshots the
+  # system resolvers as its MagicDNS upstreams. If it rereads while the uplink
+  # flaps and dhcpcd has just dropped its entry, it ends up with none and every
+  # public lookup SERVFAILs until tailscaled restarts (2026-12-11). These sit
+  # in openresolv's "static" source, so DHCP churn never removes them.
+  networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+
   networking.firewall = {
     enable = true;
     trustedInterfaces = [ "tailscale0" ];
