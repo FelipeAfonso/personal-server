@@ -1,9 +1,42 @@
-{ pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   tstackSkills = builtins.filter
     (name: builtins.pathExists (./agents/skills/tstack + "/${name}/SKILL.md"))
     (builtins.attrNames (builtins.readDir ./agents/skills/tstack));
+
+  # Skills vendored into the repo so a fresh install has them. Claude Code
+  # reads ~/.claude/skills, opencode reads ~/.agents/skills, and antigravity
+  # reads ~/.gemini/config/skills (T3 Code links its Antigravity config there).
+  # Other entries in those dirs (installed with `npx skills add ...`) are
+  # left alone.
+  sharedSkills = {
+    unslop = ./agents/skills/unslop;
+    nyarlathotep = ./agents/skills/nyarlathotep;
+    # The PR review step: reviewer script, usage reader, and their tests.
+    pr-review = ./agents/skills/pr-review;
+  } // lib.genAttrs tstackSkills (name: ./agents/skills/tstack + "/${name}");
+
+  # Files Antigravity agents open. Its file tools resolve symlinks and refuse
+  # every path under /nix/store, so these are copied by agents/install-files.py
+  # on activation instead of linked through home.file.
+  copiedAgentFiles = {
+    ".gemini/config/AGENTS.md" = pkgs.writeText "antigravity-AGENTS.md" (
+      builtins.readFile ./agents/antigravity-global.md
+      + "\n"
+      + builtins.readFile ./agents/models.md
+      + "\n"
+      + builtins.readFile ./agents/workflow.md
+      + "\n"
+      + builtins.readFile ./agents/rlyeh-agents.md
+    );
+    ".agents/references" = ./agents/references;
+    ".claude/skills/plan-html-workflow" = ./agents/skills/plan-html-workflow;
+  } // lib.concatMapAttrs (name: source: {
+    ".claude/skills/${name}" = source;
+    ".agents/skills/${name}" = source;
+    ".gemini/config/skills/${name}" = source;
+  }) sharedSkills;
 in
 {
   home.username = "felipe";
@@ -117,15 +150,6 @@ in
       + builtins.readFile ./agents/workflow.md
       + "\n"
       + builtins.readFile ./agents/rlyeh-agents.md;
-    # Antigravity (agy) loads global rules and skills from ~/.gemini/config.
-    ".gemini/config/AGENTS.md".text =
-      builtins.readFile ./agents/antigravity-global.md
-      + "\n"
-      + builtins.readFile ./agents/models.md
-      + "\n"
-      + builtins.readFile ./agents/workflow.md
-      + "\n"
-      + builtins.readFile ./agents/rlyeh-agents.md;
     ".config/opencode/AGENTS.md".text =
       builtins.readFile ./agents/opencode-global.md
       + "\n"
@@ -134,57 +158,6 @@ in
       + builtins.readFile ./agents/workflow.md
       + "\n"
       + builtins.readFile ./agents/rlyeh-agents.md;
-    ".agents/references" = {
-      source = ./agents/references;
-      recursive = true;
-    };
-    # Skills vendored into the repo so a fresh install has them. Claude Code
-    # reads ~/.claude/skills, opencode reads ~/.agents/skills, and antigravity
-    # reads ~/.gemini/config/skills.
-    # Other entries in those dirs (installed with `npx skills add ...`) are
-    # left alone.
-    ".claude/skills/plan-html-workflow" = {
-      source = ./agents/skills/plan-html-workflow;
-      recursive = true;
-    };
-    ".claude/skills/unslop" = {
-      source = ./agents/skills/unslop;
-      recursive = true;
-    };
-    ".agents/skills/unslop" = {
-      source = ./agents/skills/unslop;
-      recursive = true;
-    };
-    ".gemini/config/skills/unslop" = {
-      source = ./agents/skills/unslop;
-      recursive = true;
-    };
-    # Link the directory: some clients skip a symlinked SKILL.md file.
-    ".claude/skills/nyarlathotep" = {
-      source = ./agents/skills/nyarlathotep;
-      recursive = false;
-    };
-    ".agents/skills/nyarlathotep" = {
-      source = ./agents/skills/nyarlathotep;
-      recursive = false;
-    };
-    ".gemini/config/skills/nyarlathotep" = {
-      source = ./agents/skills/nyarlathotep;
-      recursive = false;
-    };
-    # The PR review step: reviewer script, usage reader, and their tests.
-    ".claude/skills/pr-review" = {
-      source = ./agents/skills/pr-review;
-      recursive = false;
-    };
-    ".agents/skills/pr-review" = {
-      source = ./agents/skills/pr-review;
-      recursive = false;
-    };
-    ".gemini/config/skills/pr-review" = {
-      source = ./agents/skills/pr-review;
-      recursive = false;
-    };
     # Hook scripts referenced by ~/.claude/settings.json. That file stays
     # mutable (Claude Code writes to it at runtime, e.g. /config), so the
     # hooks block in it is set by hand; only the scripts are flake-managed.
@@ -196,14 +169,13 @@ in
       source = ./agents/hooks/unslop-stop-gate.py;
       executable = true;
     };
-  } // builtins.listToAttrs (builtins.concatMap (name:
-    map (directory: {
-      name = "${directory}/${name}";
-      value = {
-        source = ./agents/skills/tstack + "/${name}";
-        # Link the directory: some clients skip a symlinked SKILL.md file.
-        recursive = false;
-      };
-    }) [ ".claude/skills" ".agents/skills" ".gemini/config/skills" ]
-  ) tstackSkills);
+  };
+
+  # After linkGeneration, which removes the links older generations made here.
+  home.activation.copyAgentFiles = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    run ${pkgs.python3}/bin/python3 ${./agents/install-files.py} \
+      ${pkgs.writeText "agent-files.json" (builtins.toJSON copiedAgentFiles)} \
+      --home ${lib.escapeShellArg config.home.homeDirectory} \
+      --manifest ${lib.escapeShellArg "${config.xdg.stateHome}/agent-files/manifest.json"}
+  '';
 }

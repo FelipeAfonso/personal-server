@@ -147,6 +147,14 @@ expected usage under the current routing policy, without claiming measured
 usage or vendor capabilities.
 
 Rlyeh installs these files through Home Manager during `nixos-rebuild switch`.
+Skills, shared references, and `~/.gemini/config/AGENTS.md` are copied as
+regular read-only files by `home/felipe/agents/install-files.py`, not linked:
+Antigravity resolves symlinks and refuses to read anything under `/nix/store`.
+Each rebuild updates the copies and removes ones dropped from the config, using
+the manifest in `~/.local/state/agent-files/`. Add new agent files to
+`copiedAgentFiles` or `sharedSkills` in `home/felipe/default.nix`. Test the
+installer with `python3 scripts/test_install_files.py`.
+
 On miskatonic, `./export_current --agents-only` installs the agent files
 without exporting unrelated desktop configs. After deploying, compare all
 three installed files (`~/.claude/CLAUDE.md`, `~/.gemini/config/AGENTS.md`,
