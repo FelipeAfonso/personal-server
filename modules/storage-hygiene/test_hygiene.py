@@ -43,7 +43,7 @@ class StorageHygieneTests(unittest.TestCase):
         git(repo, "config", "user.name", "Test")
         git(repo, "checkout", "-b", "main")
         (repo / ".gitignore").write_text(
-            "apps/ios/.build-linux/\napps/android/*/build/\n.svelte-kit/\n.env.local\n"
+            "apps/ios/.build-linux/\napps/android/*/build/\n**/node_modules/\n.svelte-kit/\n.env.local\n"
         )
         (repo / "README.md").write_text("hello\n")
         (repo / "tracked-build").mkdir()
@@ -58,15 +58,17 @@ class StorageHygieneTests(unittest.TestCase):
         wt_root.mkdir(parents=True)
         return repo, root / "worktrees", wt_root
 
-    def test_worktree_cleanup_handles_merged_ignored_dirty_unmerged_and_active(self):
+    def test_worktree_cleanup_handles_merged_nested_deps_ignored_dirty_unmerged_and_active(self):
         now = time.time()
         old_ts = now - 20 * 86400
         with tempfile.TemporaryDirectory() as tmp:
             repo, wt_base, wt_root = self.make_repo_with_worktrees(tmp)
 
-            # 1. Old, clean, merged worktree -> should be removed
+            # 1. Old, clean, merged monorepo worktree with nested node_modules -> removed
             wt_merged = wt_root / "merged-old"
             git(repo, "worktree", "add", "-b", "feat/merged", str(wt_merged), "origin/main")
+            (wt_merged / "apps" / "web" / "node_modules" / "pkg").mkdir(parents=True)
+            (wt_merged / "apps" / "web" / "node_modules" / "pkg" / "index.js").write_text("x")
             set_tree_mtime(wt_merged, old_ts)
             idx = git(wt_merged, "rev-parse", "--path-format=absolute", "--git-path", "index")
             os.utime(idx, (old_ts, old_ts))
@@ -89,7 +91,6 @@ class StorageHygieneTests(unittest.TestCase):
             (wt_dirty / "apps" / "ios" / ".build-linux" / "obj.o").write_bytes(b"1234")
             (wt_dirty / "apps" / "android" / "app" / "build").mkdir(parents=True)
             (wt_dirty / "apps" / "android" / "app" / "build" / "out.dex").write_bytes(b"5678")
-            # Tracked/non-ignored directory named build under apps/android must NOT be deleted
             (wt_dirty / "apps" / "android" / "build").mkdir(parents=True)
             (wt_dirty / "apps" / "android" / "build" / "tracked.kt").write_text("fun main() {}\n")
             set_tree_mtime(wt_dirty, old_ts)
@@ -180,17 +181,23 @@ class StorageHygieneTests(unittest.TestCase):
                 )
             )
 
-    def test_cache_pruning_respects_age_thresholds_running_tools_and_dry_run(self):
+    def test_cache_pruning_uses_size_caps_for_bun_npm_and_respects_running_tools(self):
         now = time.time()
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
             bun_cache = home / ".bun" / "install" / "cache"
             bun_cache.mkdir(parents=True)
+            # Even an old bun entry stays when total size is under the cap
             old_pkg = bun_cache / "old-pkg"
             old_pkg.mkdir()
             (old_pkg / "blob").write_bytes(b"x" * 100)
-            os.utime(old_pkg, (now - 20 * 86400, now - 20 * 86400))
+            os.utime(old_pkg, (now - 40 * 86400, now - 40 * 86400))
 
+            config_under = dict(hygiene.DEFAULT_CONFIG, home=str(home), bunCacheMaxBytes=500)
+            hygiene.clean_caches(config_under, [], now=now, dry_run=False)
+            self.assertTrue(old_pkg.exists())
+
+            # Once over cap, oldest entries are trimmed to fit
             mid_pkg = bun_cache / "mid-pkg"
             mid_pkg.mkdir()
             (mid_pkg / "blob").write_bytes(b"y" * 200)
@@ -247,6 +254,15 @@ class StorageHygieneTests(unittest.TestCase):
             self.assertFalse(npm_cacache.exists())
             self.assertTrue(any("npm-_cacache" in a for a in res2["actions"]))
 
+    def test_parse_iso_timestamp_handles_docker_json_last_tag_time(self):
+        # Exact output format of `docker image inspect -f '{{json .Metadata.LastTagTime}}'`
+        self.assertIsNone(hygiene.parse_iso_timestamp('"0001-01-01T00:00:00Z"\n'))
+        ts = hygiene.parse_iso_timestamp('"2026-11-13T18:24:10.123456789-03:00"\n')
+        self.assertIsNotNone(ts)
+        self.assertGreater(ts, 1_790_000_000)
+        ts_utc = hygiene.parse_iso_timestamp('"2026-11-13T21:24:10Z"')
+        self.assertIsNotNone(ts_utc)
+
     def test_docker_image_selection_uses_local_seen_and_last_tag_times(self):
         now = time.time()
         old_local = now - 45 * 86400
@@ -256,13 +272,9 @@ class StorageHygieneTests(unittest.TestCase):
             ("sha256:swift", "swift:alias", old_local),
             ("sha256:running", "openclaw:current", old_local),
             ("sha256:stopped", "valkey:8-alpine", old_local),
-            # Freshly pulled upstream image with no LastTagTime -> seeded with now, NOT pruned
             ("sha256:pulled-today", "node:22", None),
-            # Previously seen unused > 30d ago -> pruned
             ("sha256:stale-seen", "niterra-portal:old", None),
-            # Locally built > 30d ago (LastTagTime old, never seen active) -> pruned
             ("sha256:stale-tag", "niterra-portal:built-old", old_local),
-            # Locally built 5d ago -> kept
             ("sha256:recent-tag", "niterra-portal:new", recent_local),
         ]
         prunable, updated_seen = hygiene.select_prunable_docker_images(
@@ -278,7 +290,7 @@ class StorageHygieneTests(unittest.TestCase):
         self.assertEqual(updated_seen["sha256:pulled-today"], now)
         self.assertEqual(updated_seen["sha256:running"], now)
 
-    def test_run_cmd_catches_timeout_and_run_hygiene_isolates_section_errors(self):
+    def test_run_cmd_catches_timeout_and_errors_surface_through_exit_status(self):
         res = hygiene.run_cmd(["python3", "-c", "import time; time.sleep(5)"], timeout=0.05)
         self.assertEqual(res.returncode, 124)
 
@@ -293,7 +305,13 @@ class StorageHygieneTests(unittest.TestCase):
                 report = hygiene.run_hygiene(config, dry_run=False)
             self.assertIn("disk", report)
             self.assertTrue((pathlib.Path(tmp) / "state" / "last-run.json").is_file())
-            self.assertTrue(any("boom" in e for e in report["docker"]["errors"]))
+            self.assertTrue(hygiene.report_errors(report))
+
+            # remove_path reports False when a directory cannot be removed
+            stuck = pathlib.Path(tmp) / "stuck"
+            stuck.mkdir()
+            with patch.object(hygiene.shutil, "rmtree"):
+                self.assertFalse(hygiene.remove_path(stuck, dry_run=False))
 
     def test_disk_high_water_marker_toggles(self):
         with tempfile.TemporaryDirectory() as tmp:

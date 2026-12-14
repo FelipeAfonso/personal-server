@@ -16,15 +16,15 @@ let
     stateDir = "/home/felipe/.local/state/rlyeh-storage-hygiene";
     worktreeRemoveDays = 14;
     artifactStripDays = 7;
-    bunCacheMaxAgeDays = 14;
     bunCacheMaxBytes = 5 * 1024 * 1024 * 1024;
     npmMaxBytes = 3 * 1024 * 1024 * 1024;
-    npxMaxAgeDays = 14;
     goBuildMaxBytes = 3 * 1024 * 1024 * 1024;
     gradleMaxAgeDays = 30;
     gradleTrimAgeDays = 7;
     gradleMaxBytes = 5 * 1024 * 1024 * 1024;
     dockerBuildCacheUntil = "168h";
+    # Prune images not attached to any container across weekly runs for 30 days.
+    # Add long-lived images used only via short-lived `docker run --rm` here.
     dockerImageMaxAgeDays = 30;
     dockerKeepImages = [ "swift:*" ];
     diskHighWaterPercent = 75.0;

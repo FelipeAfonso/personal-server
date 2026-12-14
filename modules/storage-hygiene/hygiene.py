@@ -18,10 +18,8 @@ DEFAULT_CONFIG = {
     "stateDir": "/home/felipe/.local/state/rlyeh-storage-hygiene",
     "worktreeRemoveDays": 14,
     "artifactStripDays": 7,
-    "bunCacheMaxAgeDays": 14,
     "bunCacheMaxBytes": 5 * 1024**3,
     "npmMaxBytes": 3 * 1024**3,
-    "npxMaxAgeDays": 14,
     "goBuildMaxBytes": 3 * 1024**3,
     "gradleMaxAgeDays": 30,
     "gradleTrimAgeDays": 7,
@@ -33,14 +31,16 @@ DEFAULT_CONFIG = {
 }
 
 TOP_LEVEL_ARTIFACTS = (".svelte-kit", ".next", "target")
-DISPOSABLE_IGNORED_TOP = frozenset({
+DISPOSABLE_ANY_DEPTH = frozenset({
     "node_modules",
     ".svelte-kit",
     ".next",
+    ".turbo",
+})
+DISPOSABLE_IGNORED_TOP = frozenset({
     "target",
     "build",
     "dist",
-    ".turbo",
     ".cache",
     "coverage",
 })
@@ -88,16 +88,20 @@ def dir_size(path):
 
 
 def remove_path(path, dry_run=False):
+    """Remove path and return True only if it would be removed (dry_run) or is actually gone."""
     p = Path(path)
     if not (p.exists() or p.is_symlink()):
         return False
     if dry_run:
         return True
-    if p.is_symlink() or p.is_file():
-        p.unlink(missing_ok=True)
-    else:
-        shutil.rmtree(p, ignore_errors=True)
-    return True
+    try:
+        if p.is_symlink() or p.is_file():
+            p.unlink(missing_ok=True)
+        else:
+            shutil.rmtree(p, ignore_errors=True)
+    except OSError:
+        return False
+    return not (p.exists() or p.is_symlink())
 
 
 def list_processes():
@@ -236,6 +240,8 @@ def is_disposable_ignored_path(rel_path):
     parts = Path(cleaned).parts
     if not parts:
         return True
+    if any(p in DISPOSABLE_ANY_DEPTH for p in parts):
+        return True
     if parts[0] in DISPOSABLE_IGNORED_TOP:
         return True
     if len(parts) >= 3 and parts[0] == "apps" and parts[1] == "ios" and parts[2] == ".build-linux":
@@ -249,7 +255,7 @@ def is_disposable_ignored_path(rel_path):
 
 def has_precious_ignored_files(wt_path):
     """Return True if gitignored entries exist outside known-disposable build/dep dirs."""
-    res = run_cmd(["git", "--no-optional-locks", "-C", wt_path, "status", "--porcelain", "--ignored"])
+    res = run_cmd(["git", "--no-optional-locks", "-C", wt_path, "status", "--porcelain", "--ignored=matching"])
     if res.returncode != 0:
         return True
     for line in res.stdout.splitlines():
@@ -262,6 +268,7 @@ def has_precious_ignored_files(wt_path):
 def strip_worktree_artifacts(wt_path, dry_run=False):
     wt = Path(wt_path)
     stripped = []
+    errors = []
     candidates = []
 
     ios_build = wt / "apps" / "ios" / ".build-linux"
@@ -287,7 +294,9 @@ def strip_worktree_artifacts(wt_path, dry_run=False):
             continue
         if remove_path(cand, dry_run=dry_run):
             stripped.append(str(rel))
-    return stripped
+        elif cand.exists() or cand.is_symlink():
+            errors.append(f"failed to remove {cand}")
+    return stripped, errors
 
 
 def clean_worktrees(config, procs_or_provider=list_processes, now=None, dry_run=False):
@@ -358,9 +367,10 @@ def clean_worktrees(config, procs_or_provider=list_processes, now=None, dry_run=
                     else:
                         summary["errors"].append(f"worktree remove {wt}: {res.stderr.strip()}")
             else:
-                stripped = strip_worktree_artifacts(wt, dry_run=dry_run)
+                stripped, strip_errors = strip_worktree_artifacts(wt, dry_run=dry_run)
                 for rel in stripped:
                     summary["strippedArtifacts"].append(f"{wt}/{rel}")
+                summary["errors"].extend(strip_errors)
 
     if not dry_run:
         for repo in sorted(repos_to_prune):
@@ -369,11 +379,12 @@ def clean_worktrees(config, procs_or_provider=list_processes, now=None, dry_run=
 
 
 def prune_dir_entries(directory, max_age_s, max_bytes, now, dry_run=False, include_names=None, exclude_paths=None):
-    """Delete entries older than max_age_s; if still over max_bytes, delete oldest entries."""
+    """Delete entries older than max_age_s (if set); if still over max_bytes, delete oldest entries."""
     root = Path(directory)
     removed = []
+    errors = []
     if not root.is_dir():
-        return removed
+        return removed, errors
 
     skip_set = set(exclude_paths or ())
     entries = []
@@ -391,9 +402,11 @@ def prune_dir_entries(directory, max_age_s, max_bytes, now, dry_run=False, inclu
     entries.sort(key=lambda item: item[0])
     remaining = []
     for mtime, entry in entries:
-        if now - mtime >= max_age_s:
+        if max_age_s is not None and now - mtime >= max_age_s:
             if remove_path(entry, dry_run=dry_run):
                 removed.append(str(entry))
+            elif entry.exists() or entry.is_symlink():
+                errors.append(f"failed to remove {entry}")
         else:
             remaining.append((mtime, entry))
 
@@ -406,49 +419,64 @@ def prune_dir_entries(directory, max_age_s, max_bytes, now, dry_run=False, inclu
             if remove_path(entry, dry_run=dry_run):
                 removed.append(str(entry))
                 total -= size
+            elif entry.exists() or entry.is_symlink():
+                errors.append(f"failed to remove {entry}")
 
-    return removed
+    return removed, errors
 
 
 def clean_caches(config, procs_or_provider=list_processes, now=None, dry_run=False):
     now = time.time() if now is None else now
     home = Path(config["home"])
-    summary = {"actions": [], "skipped": []}
+    summary = {"actions": [], "skipped": [], "errors": []}
 
+    # Bun hardlinks cache entries into node_modules, so use size-cap pruning
+    # only instead of age-evicting active packages every week.
     bun_cache = home / ".bun" / "install" / "cache"
     if bun_cache.is_dir():
         if tool_running("bun-install", _resolve_procs(procs_or_provider), home=home):
             summary["skipped"].append("bun-cache: bun install active")
         else:
-            removed = prune_dir_entries(
+            removed, errs = prune_dir_entries(
                 bun_cache,
-                max_age_s=config["bunCacheMaxAgeDays"] * 86400,
+                max_age_s=None,
                 max_bytes=config["bunCacheMaxBytes"],
                 now=now,
                 dry_run=dry_run,
             )
             if removed:
-                summary["actions"].append(f"bun-cache: pruned {len(removed)} entries")
+                summary["actions"].append(f"bun-cache: trimmed {len(removed)} entries over cap")
+            summary["errors"].extend(errs)
 
+    # Cap combined ~/.npm (_cacache + _npx) so hot npx tools are not evicted by install date.
     npm_dir = home / ".npm"
     if npm_dir.is_dir():
         if tool_running("npm", _resolve_procs(procs_or_provider), home=home):
             summary["skipped"].append("npm-cache: npm/npx active")
         else:
-            npx_dir = npm_dir / "_npx"
-            removed_npx = prune_dir_entries(
-                npx_dir,
-                max_age_s=config["npxMaxAgeDays"] * 86400,
-                max_bytes=None,
-                now=now,
-                dry_run=dry_run,
-            )
-            if removed_npx:
-                summary["actions"].append(f"npm-_npx: pruned {len(removed_npx)} entries")
             cacache = npm_dir / "_cacache"
-            if cacache.is_dir() and dir_size(cacache) > config["npmMaxBytes"]:
-                if remove_path(cacache, dry_run=dry_run):
-                    summary["actions"].append("npm-_cacache: cleared (exceeded threshold)")
+            npx_dir = npm_dir / "_npx"
+            cacache_bytes = dir_size(cacache) if cacache.is_dir() else 0
+            npx_bytes = dir_size(npx_dir) if npx_dir.is_dir() else 0
+            if cacache_bytes + npx_bytes > config["npmMaxBytes"]:
+                if cacache.is_dir():
+                    if remove_path(cacache, dry_run=dry_run):
+                        summary["actions"].append("npm-_cacache: cleared (exceeded threshold)")
+                        cacache_bytes = 0
+                    elif cacache.exists():
+                        summary["errors"].append(f"failed to remove {cacache}")
+                if npx_dir.is_dir() and cacache_bytes + npx_bytes > config["npmMaxBytes"]:
+                    npx_budget = max(0, config["npmMaxBytes"] - cacache_bytes)
+                    removed_npx, errs = prune_dir_entries(
+                        npx_dir,
+                        max_age_s=None,
+                        max_bytes=npx_budget,
+                        now=now,
+                        dry_run=dry_run,
+                    )
+                    if removed_npx:
+                        summary["actions"].append(f"npm-_npx: trimmed {len(removed_npx)} entries over cap")
+                    summary["errors"].extend(errs)
 
     go_build = home / ".cache" / "go-build"
     if go_build.is_dir():
@@ -463,9 +491,13 @@ def clean_caches(config, procs_or_provider=list_processes, now=None, dry_run=Fal
                     res = run_cmd([go_bin, "clean", "-cache"])
                     if res.returncode == 0:
                         summary["actions"].append("go-build: ran go clean -cache")
+                    else:
+                        summary["errors"].append(f"go clean -cache failed: {res.stderr.strip()}")
                 else:
                     if remove_path(go_build, dry_run=False):
                         summary["actions"].append("go-build: cleared cache dir")
+                    elif go_build.exists():
+                        summary["errors"].append(f"failed to remove {go_build}")
 
     gradle_caches = home / ".gradle" / "caches"
     if gradle_caches.is_dir():
@@ -473,7 +505,7 @@ def clean_caches(config, procs_or_provider=list_processes, now=None, dry_run=Fal
             summary["skipped"].append("gradle-caches: GradleDaemon active")
         else:
             patterns = ("build-cache-*", "transforms-*")
-            removed_old = prune_dir_entries(
+            removed_old, errs_old = prune_dir_entries(
                 gradle_caches,
                 max_age_s=config["gradleMaxAgeDays"] * 86400,
                 max_bytes=None,
@@ -483,8 +515,8 @@ def clean_caches(config, procs_or_provider=list_processes, now=None, dry_run=Fal
             )
             if removed_old:
                 summary["actions"].append(f"gradle-caches: pruned {len(removed_old)} old entries")
+            summary["errors"].extend(errs_old)
 
-            # Compute remaining non-prunable bytes (e.g. modules-2) to size the prunable budget accurately.
             removed_old_set = set(removed_old)
             non_prunable_bytes = 0
             remaining_prunable_bytes = 0
@@ -498,7 +530,7 @@ def clean_caches(config, procs_or_provider=list_processes, now=None, dry_run=Fal
                     non_prunable_bytes += sz
             if non_prunable_bytes + remaining_prunable_bytes > config["gradleMaxBytes"]:
                 prunable_budget = max(0, config["gradleMaxBytes"] - non_prunable_bytes)
-                removed_trim = prune_dir_entries(
+                removed_trim, errs_trim = prune_dir_entries(
                     gradle_caches,
                     max_age_s=config["gradleTrimAgeDays"] * 86400,
                     max_bytes=prunable_budget,
@@ -511,14 +543,22 @@ def clean_caches(config, procs_or_provider=list_processes, now=None, dry_run=Fal
                     summary["actions"].append(
                         f"gradle-caches: trimmed {len(removed_trim)} prunable build/transform entries"
                     )
+                summary["errors"].extend(errs_trim)
 
     return summary
 
 
 def parse_iso_timestamp(raw):
-    """Parse RFC3339/Go timestamps like '2026-11-13T18:24:10.123456Z' or '0001-01-01T00:00:00Z'."""
+    """Parse RFC3339 timestamps from {{json .Metadata.LastTagTime}}, ignoring Go zero time."""
     text = (raw or "").strip()
-    if not text or text.startswith("0001-01-01"):
+    if not text:
+        return None
+    if text.startswith('"') and text.endswith('"'):
+        try:
+            text = json.loads(text)
+        except ValueError:
+            text = text.strip('"')
+    if not isinstance(text, str) or not text or text.startswith("0001-01-01"):
         return None
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
@@ -534,7 +574,12 @@ def parse_iso_timestamp(raw):
 
 
 def select_prunable_docker_images(images, used_ids, seen_timestamps, keep_patterns, max_age_days, now):
-    """Return (prunable_refs, updated_seen) using local last-seen/last-tag timestamps."""
+    """Return (prunable_refs, updated_seen) for images unused across weekly runs for max_age_days.
+
+    Age is measured from the latest time an image was referenced by a container during a run,
+    or its local LastTagTime / first-observed timestamp if never seen attached to a container.
+    Images used exclusively by short-lived --rm runs belong in dockerKeepImages.
+    """
     protected_ids = set(used_ids)
     present_ids = set()
     for iid, ref, _ in images:
@@ -622,7 +667,7 @@ def clean_docker(config, now=None, dry_run=False):
             continue
         iid, ref = parts[0].strip(), parts[1].strip()
         if iid not in last_tag_cache:
-            lt_res = run_cmd([docker, "image", "inspect", "-f", "{{.Metadata.LastTagTime}}", iid])
+            lt_res = run_cmd([docker, "image", "inspect", "-f", "{{json .Metadata.LastTagTime}}", iid])
             last_tag_cache[iid] = parse_iso_timestamp(lt_res.stdout) if lt_res.returncode == 0 else None
         images.append((iid, ref, last_tag_cache[iid]))
 
@@ -685,6 +730,15 @@ def check_disk_high_water(config, root_path="/", dry_run=False):
     return result
 
 
+def report_errors(report):
+    errors = []
+    for key in ("worktrees", "caches", "docker"):
+        section = report.get(key)
+        if isinstance(section, dict):
+            errors.extend(section.get("errors") or [])
+    return errors
+
+
 def run_hygiene(config, dry_run=False):
     report = {
         "timestamp": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -726,6 +780,8 @@ def main():
             f"(>= {report['disk']['thresholdPercent']}%)",
             file=sys.stderr,
         )
+    if report_errors(report):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
