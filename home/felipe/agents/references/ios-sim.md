@@ -49,29 +49,33 @@ than two simulators running at once.
 MCP `dev_build`, `dev_run`, and `xctest_run` operate on paths on **miskatonic**,
 not rlyeh.
 
-1. Put the branch on miskatonic under `~/code/personal/<repo>`. Prefer
-   `git fetch` and `git checkout` on miskatonic. If syncing files from rlyeh
-   with `rsync`, always pass `--no-group` so NixOS's `users` group is not
-   carried over; an unmapped group makes `actool` fail with `EINVAL` inside
-   `bwrap`.
+1. Keep `~/code/personal/<repo>` on miskatonic on `main` and create a per-task
+   worktree under `~/code/personal/<repo>-wt/<slug>` for your branch so
+   parallel sessions never overwrite each other's checkout. If syncing
+   uncommitted local edits from rlyeh into that worktree with `rsync`, always
+   pass `--no-group` so NixOS's `users` group is not carried over; an unmapped
+   group makes `actool` fail with `EINVAL` inside `bwrap`. Remove the worktree
+   when your run finishes.
 2. For quick build-and-launch loops, call MCP `dev_run` with the miskatonic
-   project directory and `phone` (for example `iphone18`, `ipad`, or
+   worktree project directory and `phone` (for example `iphone18`, `ipad`, or
    `iphone-duo`). Use `sim_fold` for iPhone Duo hinge poses.
 3. For full `xcodebuild` test suites over SSH on miskatonic, raise the open
-   file descriptor limit first and call `x86sim`'s real `xcodebuild` stand-in:
+   file descriptor limit first, use per-task derived-data and output paths, and
+   call `x86sim`'s real `xcodebuild` stand-in:
 
    ```sh
-   ssh felipe@miskatonic '
+   SLUG="<slug>"
+   ssh felipe@miskatonic "
      ulimit -n 65536
-     eval "$(~/.local/bin/x86sim dev env)"
-     cd ~/code/personal/<repo>/apps/ios
+     eval \"\$(~/.local/bin/x86sim dev env)\"
+     cd ~/code/personal/<repo>-wt/${SLUG}/apps/ios
      ~/.local/bin/xcodegen generate
      ~/.local/share/x86sim-dev/bin/xcodebuild build-for-testing \
        -project <App>.xcodeproj -scheme <Scheme> -configuration Debug \
-       -destination "generic/platform=iOS Simulator" \
-       -derivedDataPath /home/felipe/Library/Developer/Xcode/DerivedData/<App>-tests \
+       -destination 'generic/platform=iOS Simulator' \
+       -derivedDataPath /home/felipe/Library/Developer/Xcode/DerivedData/<App>-${SLUG} \
        CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
-   '
+   "
    ```
 
    Do not call `~/.local/share/x86sim-dev/shims/flutter/xcodebuild`.
@@ -80,11 +84,13 @@ not rlyeh.
    large multi-target suites:
 
    ```sh
-   ssh felipe@miskatonic '
+   SLUG="<slug>"
+   ssh felipe@miskatonic "
      ~/.local/bin/x86sim test iphone18 \
-       --xctestrun /home/felipe/Library/Developer/Xcode/DerivedData/<App>-tests/Build/Products/<Scheme>_iphonesimulator27.2-arm64.xctestrun \
-       --json /tmp/test-results.json
-   '
+       --xctestrun /home/felipe/Library/Developer/Xcode/DerivedData/<App>-${SLUG}/Build/Products/<Scheme>_iphonesimulator27.2-arm64.xctestrun \
+       --out /tmp/test-${SLUG}-out \
+       --json /tmp/test-${SLUG}.json
+   "
    ```
 
    Always pass the device name positionally to `x86sim test`; it ignores
