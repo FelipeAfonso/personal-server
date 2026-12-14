@@ -12,8 +12,18 @@
   # nix-ld to run on NixOS.
   programs.nix-ld.enable = true;
 
-  # Available for agents to self-isolate risky runs.
-  virtualisation.docker.enable = true;
+  # Available for agents to self-isolate risky runs. Cap BuildKit cache size
+  # continuously; unused images and stale build cache are pruned weekly by
+  # modules/storage-hygiene.nix without touching stopped containers or swift:*.
+  virtualisation.docker = {
+    enable = true;
+    daemon.settings = {
+      builder.gc = {
+        enabled = true;
+        defaultKeepStorage = "10GB";
+      };
+    };
+  };
 
   # T3 Code server: `bunx t3 connect` (run once, credential in ~felipe/.t3)
   # provisions its OWN self-updating systemd user service (t3code.service,

@@ -1,0 +1,592 @@
+"""Weekly storage hygiene for rlyeh: stale worktrees, dev caches, and Docker."""
+
+import argparse
+import datetime as dt
+import fnmatch
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+
+DEFAULT_CONFIG = {
+    "home": "/home/felipe",
+    "worktreesRoot": "/home/felipe/.t3/worktrees",
+    "stateDir": "/home/felipe/.local/state/rlyeh-storage-hygiene",
+    "worktreeRemoveDays": 14,
+    "artifactStripDays": 7,
+    "bunCacheMaxAgeDays": 14,
+    "bunCacheMaxBytes": 5 * 1024**3,
+    "npmMaxBytes": 3 * 1024**3,
+    "npxMaxAgeDays": 14,
+    "goBuildMaxBytes": 3 * 1024**3,
+    "gradleMaxAgeDays": 30,
+    "gradleTrimAgeDays": 7,
+    "gradleMaxBytes": 5 * 1024**3,
+    "dockerBuildCacheUntil": "168h",
+    "dockerImageMaxAgeDays": 30,
+    "dockerKeepImages": ["swift:*"],
+    "diskHighWaterPercent": 75.0,
+}
+
+TOP_LEVEL_ARTIFACTS = (".svelte-kit", ".next", "target")
+
+
+def run_cmd(cmd, cwd=None, timeout=300):
+    return subprocess.run(
+        [str(part) for part in cmd],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def dir_size(path):
+    total = 0
+    seen_inodes = set()
+    root = Path(path)
+    if not root.exists():
+        return 0
+    if root.is_file() or root.is_symlink():
+        try:
+            st = root.lstat()
+            return st.st_size
+        except OSError:
+            return 0
+    for dirpath, _, filenames in os.walk(root, followlinks=False):
+        for name in filenames:
+            fp = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(fp)
+            except OSError:
+                continue
+            key = (st.st_dev, st.st_ino)
+            if key in seen_inodes:
+                continue
+            seen_inodes.add(key)
+            total += st.st_size
+    return total
+
+
+def remove_path(path, dry_run=False):
+    p = Path(path)
+    if not (p.exists() or p.is_symlink()):
+        return False
+    if dry_run:
+        return True
+    if p.is_symlink() or p.is_file():
+        p.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(p, ignore_errors=True)
+    return True
+
+
+def list_processes():
+    """Return list of (pid, argv_list, cwd_str) from /proc."""
+    procs = []
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return procs
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == os.getpid():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        argv = [arg.decode("utf-8", errors="replace") for arg in raw.split(b"\x00") if arg]
+        try:
+            cwd = os.readlink(entry / "cwd")
+        except OSError:
+            cwd = ""
+        procs.append((pid, argv, cwd))
+    return procs
+
+
+def path_in_use(target_path, procs):
+    target = os.path.realpath(str(target_path))
+    prefix = target.rstrip("/") + "/"
+    for _, argv, cwd in procs:
+        if cwd == target or cwd.startswith(prefix):
+            return True
+        for arg in argv:
+            if target in arg:
+                return True
+    return False
+
+
+def tool_running(tool, procs):
+    for _, argv, _ in procs:
+        if not argv:
+            continue
+        exe = os.path.basename(argv[0])
+        joined = " ".join(argv)
+        if tool == "bun-install":
+            if exe == "bun" and any(a in ("install", "i", "add", "update", "ci") for a in argv[1:4]):
+                return True
+        elif tool == "npm":
+            if exe in ("npm", "npx"):
+                return True
+        elif tool == "go":
+            if exe == "go":
+                return True
+        elif tool == "gradle":
+            if exe in ("gradle", "gradlew") or "GradleDaemon" in joined or "KotlinCompileDaemon" in joined:
+                return True
+    return False
+
+
+def worktree_last_activity(wt_path):
+    wt = Path(wt_path)
+    latest = wt.stat().st_mtime
+    candidates = [
+        wt / ".git",
+        wt / "apps" / "ios" / ".build-linux",
+        wt / "apps" / "android",
+        wt / "node_modules",
+    ]
+    idx = run_cmd(["git", "--no-optional-locks", "-C", wt, "rev-parse", "--path-format=absolute", "--git-path", "index"])
+    if idx.returncode == 0 and idx.stdout.strip():
+        candidates.append(Path(idx.stdout.strip()))
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                latest = max(latest, candidate.stat().st_mtime)
+        except OSError:
+            pass
+    return latest
+
+
+def resolve_linked_worktree(wt_path):
+    """Return main repo path if wt_path is a linked git worktree, else None."""
+    res = run_cmd(
+        ["git", "--no-optional-locks", "-C", wt_path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]
+    )
+    if res.returncode != 0:
+        return None
+    lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    if len(lines) != 2:
+        return None
+    git_dir, common_dir = Path(lines[0]).resolve(), Path(lines[1]).resolve()
+    if git_dir == common_dir:
+        return None
+    if common_dir.name == ".git":
+        return common_dir.parent
+    return common_dir
+
+
+def default_branch_ref(repo_path):
+    for ref in ("origin/HEAD", "origin/main", "origin/master"):
+        res = run_cmd(["git", "--no-optional-locks", "-C", repo_path, "rev-parse", "--verify", "--quiet", ref])
+        if res.returncode == 0:
+            return ref
+    return None
+
+
+def is_gitignored(wt_path, rel_path):
+    res = run_cmd(["git", "--no-optional-locks", "-C", wt_path, "check-ignore", "-q", str(rel_path)])
+    return res.returncode == 0
+
+
+def strip_worktree_artifacts(wt_path, dry_run=False):
+    wt = Path(wt_path)
+    stripped = []
+    candidates = []
+
+    ios_build = wt / "apps" / "ios" / ".build-linux"
+    if ios_build.is_dir():
+        candidates.append(ios_build)
+
+    android_root = wt / "apps" / "android"
+    if android_root.is_dir():
+        for root, dirs, _ in os.walk(android_root):
+            for name in ("build", ".gradle"):
+                if name in dirs:
+                    candidates.append(Path(root) / name)
+                    dirs.remove(name)
+
+    for name in TOP_LEVEL_ARTIFACTS:
+        p = wt / name
+        if p.is_dir():
+            candidates.append(p)
+
+    for cand in candidates:
+        rel = cand.relative_to(wt)
+        if not is_gitignored(wt, rel):
+            continue
+        if remove_path(cand, dry_run=dry_run):
+            stripped.append(str(rel))
+    return stripped
+
+
+def clean_worktrees(config, procs, now=None, dry_run=False):
+    now = time.time() if now is None else now
+    root = Path(config["worktreesRoot"])
+    summary = {
+        "removedWorktrees": [],
+        "strippedArtifacts": [],
+        "skippedActive": [],
+        "errors": [],
+    }
+    if not root.is_dir():
+        return summary
+
+    remove_age_s = config["worktreeRemoveDays"] * 86400
+    strip_age_s = config["artifactStripDays"] * 86400
+    repos_to_prune = set()
+
+    for project_dir in sorted(root.iterdir()):
+        if not project_dir.is_dir():
+            continue
+        for wt in sorted(project_dir.iterdir()):
+            if not wt.is_dir():
+                continue
+            if path_in_use(wt, procs):
+                summary["skippedActive"].append(str(wt))
+                continue
+            main_repo = resolve_linked_worktree(wt)
+            if main_repo is None:
+                continue
+            try:
+                age_s = now - worktree_last_activity(wt)
+            except OSError:
+                continue
+            if age_s < strip_age_s:
+                continue
+
+            status = run_cmd(["git", "--no-optional-locks", "-C", wt, "status", "--porcelain"])
+            if status.returncode != 0:
+                continue
+            dirty = bool(status.stdout.strip())
+            default_ref = default_branch_ref(main_repo)
+            merged = False
+            if default_ref is not None:
+                m = run_cmd(["git", "--no-optional-locks", "-C", wt, "merge-base", "--is-ancestor", "HEAD", default_ref])
+                merged = m.returncode == 0
+
+            if age_s >= remove_age_s and not dirty and merged:
+                if dry_run:
+                    summary["removedWorktrees"].append(str(wt))
+                    repos_to_prune.add(main_repo)
+                else:
+                    res = run_cmd(["git", "-C", main_repo, "worktree", "remove", wt])
+                    if res.returncode == 0:
+                        summary["removedWorktrees"].append(str(wt))
+                        repos_to_prune.add(main_repo)
+                    else:
+                        summary["errors"].append(f"worktree remove {wt}: {res.stderr.strip()}")
+            else:
+                stripped = strip_worktree_artifacts(wt, dry_run=dry_run)
+                for rel in stripped:
+                    summary["strippedArtifacts"].append(f"{wt}/{rel}")
+
+    if not dry_run:
+        for repo in sorted(repos_to_prune):
+            run_cmd(["git", "-C", repo, "worktree", "prune"])
+    return summary
+
+
+def prune_dir_entries(directory, max_age_s, max_bytes, now, dry_run=False, include_names=None):
+    """Delete entries older than max_age_s; if still over max_bytes, delete oldest entries."""
+    root = Path(directory)
+    removed = []
+    if not root.is_dir():
+        return removed
+
+    entries = []
+    for entry in root.iterdir():
+        if include_names is not None and not any(fnmatch.fnmatch(entry.name, pat) for pat in include_names):
+            continue
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:
+            continue
+        entries.append((mtime, entry))
+
+    entries.sort(key=lambda item: item[0])
+    remaining = []
+    for mtime, entry in entries:
+        if now - mtime >= max_age_s:
+            if remove_path(entry, dry_run=dry_run):
+                removed.append(str(entry))
+        else:
+            remaining.append((mtime, entry))
+
+    if max_bytes is not None and remaining:
+        sized = [(mtime, entry, dir_size(entry)) for mtime, entry in remaining]
+        total = sum(size for _, _, size in sized)
+        for _, entry, size in sized:
+            if total <= max_bytes:
+                break
+            if remove_path(entry, dry_run=dry_run):
+                removed.append(str(entry))
+                total -= size
+
+    return removed
+
+
+def clean_caches(config, procs, now=None, dry_run=False):
+    now = time.time() if now is None else now
+    home = Path(config["home"])
+    summary = {"actions": [], "skipped": []}
+
+    bun_cache = home / ".bun" / "install" / "cache"
+    if bun_cache.is_dir():
+        if tool_running("bun-install", procs):
+            summary["skipped"].append("bun-cache: bun install active")
+        else:
+            removed = prune_dir_entries(
+                bun_cache,
+                max_age_s=config["bunCacheMaxAgeDays"] * 86400,
+                max_bytes=config["bunCacheMaxBytes"],
+                now=now,
+                dry_run=dry_run,
+            )
+            if removed:
+                summary["actions"].append(f"bun-cache: pruned {len(removed)} entries")
+
+    npm_dir = home / ".npm"
+    if npm_dir.is_dir():
+        if tool_running("npm", procs):
+            summary["skipped"].append("npm-cache: npm/npx active")
+        else:
+            npx_dir = npm_dir / "_npx"
+            removed_npx = prune_dir_entries(
+                npx_dir,
+                max_age_s=config["npxMaxAgeDays"] * 86400,
+                max_bytes=None,
+                now=now,
+                dry_run=dry_run,
+            )
+            if removed_npx:
+                summary["actions"].append(f"npm-_npx: pruned {len(removed_npx)} entries")
+            cacache = npm_dir / "_cacache"
+            if cacache.is_dir() and dir_size(cacache) > config["npmMaxBytes"]:
+                if remove_path(cacache, dry_run=dry_run):
+                    summary["actions"].append("npm-_cacache: cleared (exceeded threshold)")
+
+    go_build = home / ".cache" / "go-build"
+    if go_build.is_dir():
+        if tool_running("go", procs):
+            summary["skipped"].append("go-build: go process active")
+        elif dir_size(go_build) > config["goBuildMaxBytes"]:
+            if dry_run:
+                summary["actions"].append("go-build: would run go clean -cache")
+            else:
+                go_bin = shutil.which("go")
+                if go_bin:
+                    res = run_cmd([go_bin, "clean", "-cache"])
+                    if res.returncode == 0:
+                        summary["actions"].append("go-build: ran go clean -cache")
+                else:
+                    if remove_path(go_build, dry_run=False):
+                        summary["actions"].append("go-build: cleared cache dir")
+
+    gradle_caches = home / ".gradle" / "caches"
+    if gradle_caches.is_dir():
+        if tool_running("gradle", procs):
+            summary["skipped"].append("gradle-caches: GradleDaemon active")
+        else:
+            patterns = ("build-cache-*", "transforms-*")
+            removed_old = prune_dir_entries(
+                gradle_caches,
+                max_age_s=config["gradleMaxAgeDays"] * 86400,
+                max_bytes=None,
+                now=now,
+                dry_run=dry_run,
+                include_names=patterns,
+            )
+            if removed_old:
+                summary["actions"].append(f"gradle-caches: pruned {len(removed_old)} old entries")
+            if not dry_run and dir_size(gradle_caches) > config["gradleMaxBytes"]:
+                removed_trim = prune_dir_entries(
+                    gradle_caches,
+                    max_age_s=config["gradleTrimAgeDays"] * 86400,
+                    max_bytes=config["gradleMaxBytes"],
+                    now=now,
+                    dry_run=dry_run,
+                    include_names=patterns,
+                )
+                if removed_trim:
+                    summary["actions"].append(f"gradle-caches: trimmed {len(removed_trim)} entries over cap")
+
+    return summary
+
+
+def parse_docker_created(raw):
+    """Parse docker CreatedAt timestamp like '2026-10-19 15:23:11 -0300 -03'."""
+    parts = raw.strip().split()
+    if len(parts) < 2:
+        return None
+    try:
+        # Take YYYY-MM-DD HH:MM:SS and optional numeric offset (+HHMM / -HHMM)
+        if len(parts) >= 3 and (parts[2].startswith("+") or parts[2].startswith("-")) and len(parts[2]) == 5:
+            parsed = dt.datetime.strptime(f"{parts[0]} {parts[1]} {parts[2]}", "%Y-%m-%d %H:%M:%S %z")
+            return parsed.timestamp()
+        parsed = dt.datetime.strptime(f"{parts[0]} {parts[1]}", "%Y-%m-%d %H:%M:%S")
+        return parsed.replace(tzinfo=dt.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def select_prunable_docker_images(images, used_ids, keep_patterns, max_age_days, now):
+    """Return image refs safe to delete: unused, not allowlisted, older than max_age_days."""
+    protected_ids = set(used_ids)
+    for iid, ref, _ in images:
+        if any(fnmatch.fnmatch(ref, pat) for pat in keep_patterns):
+            protected_ids.add(iid)
+
+    cutoff = now - max_age_days * 86400
+    prunable = []
+    seen = set()
+    for iid, ref, created_ts in images:
+        if iid in protected_ids:
+            continue
+        if created_ts is None or created_ts > cutoff:
+            continue
+        target = iid if "<none>" in ref else ref
+        if target in seen:
+            continue
+        seen.add(target)
+        prunable.append(target)
+    return prunable
+
+
+def clean_docker(config, now=None, dry_run=False):
+    now = time.time() if now is None else now
+    summary = {"builderPruned": False, "danglingPruned": False, "removedImages": [], "errors": []}
+    docker = shutil.which("docker")
+    if not docker:
+        summary["errors"].append("docker binary not found")
+        return summary
+
+    if not dry_run:
+        res = run_cmd([docker, "builder", "prune", "-f", "--filter", f"until={config['dockerBuildCacheUntil']}"])
+        summary["builderPruned"] = res.returncode == 0
+        if res.returncode != 0:
+            summary["errors"].append(f"builder prune: {res.stderr.strip()}")
+        res_img = run_cmd([docker, "image", "prune", "-f"])
+        summary["danglingPruned"] = res_img.returncode == 0
+        if res_img.returncode != 0:
+            summary["errors"].append(f"image prune: {res_img.stderr.strip()}")
+
+    ps = run_cmd([docker, "ps", "-a", "--format", "{{.Image}}"])
+    if ps.returncode != 0:
+        summary["errors"].append(f"docker ps: {ps.stderr.strip()}")
+        return summary
+
+    used_ids = set()
+    for img_ref in {line.strip() for line in ps.stdout.splitlines() if line.strip()}:
+        insp = run_cmd([docker, "image", "inspect", "-f", "{{.Id}}", img_ref])
+        if insp.returncode == 0 and insp.stdout.strip():
+            used_ids.add(insp.stdout.strip())
+
+    ls_res = run_cmd(
+        [docker, "images", "--no-trunc", "--format", "{{.ID}}\t{{.Repository}}:{{.Tag}}\t{{.CreatedAt}}"]
+    )
+    if ls_res.returncode != 0:
+        summary["errors"].append(f"docker images: {ls_res.stderr.strip()}")
+        return summary
+
+    images = []
+    for line in ls_res.stdout.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        iid, ref, created_raw = parts
+        images.append((iid.strip(), ref.strip(), parse_docker_created(created_raw)))
+
+    targets = select_prunable_docker_images(
+        images,
+        used_ids=used_ids,
+        keep_patterns=config["dockerKeepImages"],
+        max_age_days=config["dockerImageMaxAgeDays"],
+        now=now,
+    )
+    for target in targets:
+        if dry_run:
+            summary["removedImages"].append(target)
+        else:
+            rmi = run_cmd([docker, "rmi", target])
+            if rmi.returncode == 0:
+                summary["removedImages"].append(target)
+            else:
+                summary["errors"].append(f"docker rmi {target}: {rmi.stderr.strip()}")
+
+    return summary
+
+
+def check_disk_high_water(config, root_path="/", dry_run=False):
+    usage = shutil.disk_usage(root_path)
+    used_pct = (usage.used / usage.total * 100.0) if usage.total else 0.0
+    threshold = float(config["diskHighWaterPercent"])
+    high = used_pct >= threshold
+    state_dir = Path(config["stateDir"])
+    marker = state_dir / "HIGH-DISK-USAGE"
+    result = {
+        "totalBytes": usage.total,
+        "usedBytes": usage.used,
+        "freeBytes": usage.free,
+        "usedPercent": round(used_pct, 1),
+        "thresholdPercent": threshold,
+        "highWaterExceeded": high,
+    }
+    if not dry_run:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        if high:
+            stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            marker.write_text(
+                f"Disk usage on {root_path} is {result['usedPercent']}% "
+                f"(threshold {threshold}%) at {stamp}\n"
+            )
+        else:
+            marker.unlink(missing_ok=True)
+    return result
+
+
+def run_hygiene(config, dry_run=False):
+    procs = list_processes()
+    report = {
+        "timestamp": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "dryRun": dry_run,
+        "worktrees": clean_worktrees(config, procs, dry_run=dry_run),
+        "caches": clean_caches(config, procs, dry_run=dry_run),
+        "docker": clean_docker(config, dry_run=dry_run),
+    }
+    report["disk"] = check_disk_high_water(config, dry_run=dry_run)
+    if not dry_run:
+        state_dir = Path(config["stateDir"])
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "last-run.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", help="Path to JSON configuration file")
+    parser.add_argument("--dry-run", action="store_true", help="Report actions without modifying files")
+    args = parser.parse_args()
+
+    config = dict(DEFAULT_CONFIG)
+    if args.config:
+        config.update(json.loads(Path(args.config).read_text()))
+
+    report = run_hygiene(config, dry_run=args.dry_run)
+    print(json.dumps(report, indent=2))
+    if report["disk"]["highWaterExceeded"]:
+        print(
+            f"WARNING: root disk usage is {report['disk']['usedPercent']}% "
+            f"(>= {report['disk']['thresholdPercent']}%)",
+            file=sys.stderr,
+        )
+
+
+if __name__ == "__main__":
+    main()

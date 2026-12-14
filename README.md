@@ -21,6 +21,7 @@ modules/
   headless-gfx.nix            xvfb-run, headless chromium, capture tools, fonts
   secrets.nix                 sops-nix wiring (dormant until secrets repo exists)
   backups.nix                 Turso dumps (4h, df-dd-api daily) -> ~/backups/turso/<db>, 7-day retention
+  storage-hygiene.nix         Weekly cleanup for stale T3 worktrees, dev caches, Docker, and disk high-water check
 home/felipe/                  home-manager: zsh, tmux, nvim, starship, lazygit, opencode, bin scripts
   agents/                     global prompts for claude/antigravity/opencode, shared model table (models.md), vendored skills (unslop, plan-html-workflow, tstack, nyarlathotep, pr-review)
 ```

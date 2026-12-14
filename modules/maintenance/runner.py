@@ -331,6 +331,11 @@ class Runner:
                       "--no-write-lock-file", "--out-link", self.state / "candidate"], cwd=self.checkout)
         self.candidate = (self.state / "candidate").resolve(strict=True)
 
+    def release_candidate(self):
+        state = getattr(self, "state", None)
+        if state is not None:
+            (state / "candidate").unlink(missing_ok=True)
+
     def budget(self):
         budget = 1800
         if not getattr(self, "preflight", False):
@@ -548,6 +553,12 @@ Run unslop on issue text. Report uncertainty as an issue.""", schema)
         self.status("deployed", system=str(self.candidate), reboot="deferred")
 
     def execute(self, preflight=False):
+        try:
+            self._execute(preflight)
+        finally:
+            self.release_candidate()
+
+    def _execute(self, preflight=False):
         self.preflight = preflight
         self.prepare()
         if preflight:

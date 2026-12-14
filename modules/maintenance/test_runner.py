@@ -474,6 +474,27 @@ class LifecycleTests(unittest.TestCase):
                 commands.assert_not_called()
             self.assertEqual(runner.json.loads(path.read_text())["status"], "cancelled")
 
+    def test_candidate_gc_root_is_released_on_success_and_failure(self):
+        for fail_review in (False, True):
+            with tempfile.TemporaryDirectory() as directory, patch.object(runner.os, "chown"):
+                instance = LifecycleRunner(directory)
+                instance.state = pathlib.Path(directory) / "state"
+                instance.state.mkdir()
+                candidate_link = instance.state / "candidate"
+
+                def make_candidate():
+                    candidate_link.symlink_to("/nix/store/candidate")
+                    instance.events.append("validate")
+
+                instance.validate = make_candidate
+                if fail_review:
+                    with patch.object(instance, "review", side_effect=runner.MaintenanceError("rejected")):
+                        with self.assertRaises(runner.MaintenanceError):
+                            instance.execute()
+                else:
+                    instance.execute()
+                self.assertFalse(candidate_link.exists() or candidate_link.is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

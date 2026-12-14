@@ -12,6 +12,7 @@
     ../../modules/secrets.nix
     ../../modules/backups.nix
     ../../modules/maintenance.nix
+    ../../modules/storage-hygiene.nix
   ];
 
   networking.hostName = "rlyeh";

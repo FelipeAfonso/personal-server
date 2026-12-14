@@ -4,6 +4,9 @@
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
     trusted-users = [ "root" "felipe" ];
+    # Trigger automatic GC during builds if free disk drops below 20 GiB.
+    min-free = 20 * 1024 * 1024 * 1024;
+    max-free = 40 * 1024 * 1024 * 1024;
   };
   nix.gc = {
     automatic = true;
