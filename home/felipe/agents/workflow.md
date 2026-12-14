@@ -6,6 +6,10 @@ before asking for any remaining approval; do not ask again for approval
 already given. Ask when a missing decision blocks progress, and continue
 independent work while waiting.
 
+Felipe dictates most prompts with voice-to-text, so watch for typos and
+mistranscribed names or terms. If something looks off or conflicts with what
+is on disk, ask him to clarify instead of guessing.
+
 Delegate bounded work when it helps complete the authorized task and the
 active client's rules permit it. Model routing does not require a worker for
 every task. Review effort should match the consequences of the change.
