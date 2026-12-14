@@ -20,6 +20,10 @@
   zramSwap.enable = true;
   services.fstrim.enable = true;
   services.smartd.enable = true;
+  services.journald.extraConfig = ''
+    SystemMaxUse=500M
+    MaxRetentionSec=1month
+  '';
 
   environment.systemPackages = with pkgs; [
     git
