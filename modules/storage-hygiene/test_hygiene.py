@@ -42,7 +42,9 @@ class StorageHygieneTests(unittest.TestCase):
         git(repo, "config", "user.email", "test@example.com")
         git(repo, "config", "user.name", "Test")
         git(repo, "checkout", "-b", "main")
-        (repo / ".gitignore").write_text("apps/ios/.build-linux/\napps/android/*/build/\n.svelte-kit/\n")
+        (repo / ".gitignore").write_text(
+            "apps/ios/.build-linux/\napps/android/*/build/\n.svelte-kit/\n.env.local\n"
+        )
         (repo / "README.md").write_text("hello\n")
         (repo / "tracked-build").mkdir()
         (repo / "tracked-build" / "keep.txt").write_text("tracked\n")
@@ -56,7 +58,7 @@ class StorageHygieneTests(unittest.TestCase):
         wt_root.mkdir(parents=True)
         return repo, root / "worktrees", wt_root
 
-    def test_worktree_cleanup_handles_merged_dirty_unmerged_and_active(self):
+    def test_worktree_cleanup_handles_merged_ignored_dirty_unmerged_and_active(self):
         now = time.time()
         old_ts = now - 20 * 86400
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,7 +71,17 @@ class StorageHygieneTests(unittest.TestCase):
             idx = git(wt_merged, "rev-parse", "--path-format=absolute", "--git-path", "index")
             os.utime(idx, (old_ts, old_ts))
 
-            # 2. Old, dirty worktree -> kept, only gitignored build artifacts stripped
+            # 2. Old, merged worktree with gitignored .env.local -> preserved, only build artifacts stripped
+            wt_env = wt_root / "merged-with-env"
+            git(repo, "worktree", "add", "-b", "feat/merged-env", str(wt_env), "origin/main")
+            (wt_env / ".env.local").write_text("SECRET=keep\n")
+            (wt_env / ".svelte-kit").mkdir()
+            (wt_env / ".svelte-kit" / "generated").write_text("temp")
+            set_tree_mtime(wt_env, old_ts)
+            idx_env = git(wt_env, "rev-parse", "--path-format=absolute", "--git-path", "index")
+            os.utime(idx_env, (old_ts, old_ts))
+
+            # 3. Old, dirty worktree -> kept, only gitignored build artifacts stripped
             wt_dirty = wt_root / "dirty-old"
             git(repo, "worktree", "add", "-b", "feat/dirty", str(wt_dirty), "origin/main")
             (wt_dirty / "README.md").write_text("uncommitted edit\n")
@@ -77,14 +89,14 @@ class StorageHygieneTests(unittest.TestCase):
             (wt_dirty / "apps" / "ios" / ".build-linux" / "obj.o").write_bytes(b"1234")
             (wt_dirty / "apps" / "android" / "app" / "build").mkdir(parents=True)
             (wt_dirty / "apps" / "android" / "app" / "build" / "out.dex").write_bytes(b"5678")
-            # Tracked directory named build under apps/android must NOT be deleted
+            # Tracked/non-ignored directory named build under apps/android must NOT be deleted
             (wt_dirty / "apps" / "android" / "build").mkdir(parents=True)
             (wt_dirty / "apps" / "android" / "build" / "tracked.kt").write_text("fun main() {}\n")
             set_tree_mtime(wt_dirty, old_ts)
             idx_dirty = git(wt_dirty, "rev-parse", "--path-format=absolute", "--git-path", "index")
             os.utime(idx_dirty, (old_ts, old_ts))
 
-            # 3. Old, unmerged worktree -> kept, artifacts stripped
+            # 4. Old, unmerged worktree -> kept, artifacts stripped
             wt_unmerged = wt_root / "unmerged-old"
             git(repo, "worktree", "add", "-b", "feat/unmerged", str(wt_unmerged), "origin/main")
             (wt_unmerged / "new.txt").write_text("unmerged commit\n")
@@ -96,14 +108,14 @@ class StorageHygieneTests(unittest.TestCase):
             idx_unmerged = git(wt_unmerged, "rev-parse", "--path-format=absolute", "--git-path", "index")
             os.utime(idx_unmerged, (old_ts, old_ts))
 
-            # 4. Old, merged, clean worktree currently used by a live process -> skipped
+            # 5. Old, merged, clean worktree currently used by a live process -> skipped
             wt_in_use = wt_root / "in-use-old"
             git(repo, "worktree", "add", "-b", "feat/in-use", str(wt_in_use), "origin/main")
             set_tree_mtime(wt_in_use, old_ts)
             idx_use = git(wt_in_use, "rev-parse", "--path-format=absolute", "--git-path", "index")
             os.utime(idx_use, (old_ts, old_ts))
 
-            # 5. Fresh worktree -> untouched
+            # 6. Fresh worktree -> untouched
             wt_fresh = wt_root / "fresh"
             git(repo, "worktree", "add", "-b", "feat/fresh", str(wt_fresh), "origin/main")
             (wt_fresh / "apps" / "ios" / ".build-linux").mkdir(parents=True)
@@ -112,16 +124,20 @@ class StorageHygieneTests(unittest.TestCase):
             config = dict(hygiene.DEFAULT_CONFIG, worktreesRoot=str(wt_base))
             procs = [(99999, ["vitest"], str(wt_in_use))]
 
-            # Dry run changes nothing
+            # Dry run changes nothing and does not refresh git index mtime
             dry = hygiene.clean_worktrees(config, procs, now=now, dry_run=True)
             self.assertEqual(dry["removedWorktrees"], [str(wt_merged)])
+            self.assertEqual(dry["preservedIgnored"], [str(wt_env)])
             self.assertTrue(wt_merged.exists())
-            self.assertTrue((wt_dirty / "apps" / "ios" / ".build-linux").exists())
+            self.assertTrue((wt_env / ".svelte-kit").exists())
 
             # Real run applies exact policy
             res = hygiene.clean_worktrees(config, procs, now=now, dry_run=False)
             self.assertEqual(res["removedWorktrees"], [str(wt_merged)])
+            self.assertEqual(res["preservedIgnored"], [str(wt_env)])
             self.assertFalse(wt_merged.exists())
+            self.assertTrue((wt_env / ".env.local").exists())
+            self.assertFalse((wt_env / ".svelte-kit").exists())
             self.assertTrue(wt_dirty.exists())
             self.assertFalse((wt_dirty / "apps" / "ios" / ".build-linux").exists())
             self.assertFalse((wt_dirty / "apps" / "android" / "app" / "build").exists())
@@ -132,7 +148,39 @@ class StorageHygieneTests(unittest.TestCase):
             self.assertIn(str(wt_in_use), res["skippedActive"])
             self.assertTrue((wt_fresh / "apps" / "ios" / ".build-linux" / "fresh.o").exists())
 
-    def test_cache_pruning_respects_age_thresholds_and_running_tools(self):
+    def test_npm_running_guard_matches_real_node_and_process_title_argvs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp)
+            self.assertTrue(
+                hygiene.tool_running(
+                    "npm",
+                    [(100, ["/nix/store/x-node/bin/node", "/nix/store/x-node/bin/npx", "--yes", "vercel@latest"], "/tmp")],
+                    home=home,
+                )
+            )
+            self.assertTrue(
+                hygiene.tool_running(
+                    "npm",
+                    [(101, ["npm exec vercel@latest deploy"], "/tmp")],
+                    home=home,
+                )
+            )
+            self.assertTrue(
+                hygiene.tool_running(
+                    "npm",
+                    [(102, ["node", str(home / ".npm" / "_npx" / "abc123" / "bin" / "vercel")], "/tmp")],
+                    home=home,
+                )
+            )
+            self.assertFalse(
+                hygiene.tool_running(
+                    "npm",
+                    [(103, ["node", "/home/felipe/app/server.js"], "/tmp")],
+                    home=home,
+                )
+            )
+
+    def test_cache_pruning_respects_age_thresholds_running_tools_and_dry_run(self):
         now = time.time()
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
@@ -158,52 +206,94 @@ class StorageHygieneTests(unittest.TestCase):
             (npm_cacache / "data").write_bytes(b"a" * 500)
 
             gradle_caches = home / ".gradle" / "caches"
+            (gradle_caches / "modules-2").mkdir(parents=True)
+            (gradle_caches / "modules-2" / "jar").write_bytes(b"m" * 180)
             (gradle_caches / "transforms-4").mkdir(parents=True)
-            os.utime(gradle_caches / "transforms-4", (now - 40 * 86400, now - 40 * 86400))
+            (gradle_caches / "transforms-4" / "t").write_bytes(b"t" * 100)
+            os.utime(gradle_caches / "transforms-4", (now - 10 * 86400, now - 10 * 86400))
 
             config = dict(
                 hygiene.DEFAULT_CONFIG,
                 home=str(home),
                 bunCacheMaxBytes=200,
                 npmMaxBytes=200,
+                gradleMaxBytes=200,
             )
 
-            # When GradleDaemon is running, gradle cache is skipped
-            procs = [(1234, ["java", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"], "/tmp")]
+            # Live npx and GradleDaemon skip their respective caches
+            procs = [
+                (1234, ["java", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"], "/tmp"),
+                (1235, ["npm exec vercel@latest deploy"], "/tmp"),
+            ]
             res = hygiene.clean_caches(config, procs, now=now, dry_run=False)
             self.assertFalse(old_pkg.exists())
-            # mid_pkg was evicted to bring bun cache from 350B down to <= 200B
             self.assertFalse(mid_pkg.exists())
             self.assertTrue(new_pkg.exists())
-            self.assertFalse(npm_cacache.exists())
+            self.assertTrue(npm_cacache.exists())
             self.assertTrue((gradle_caches / "transforms-4").exists())
+            self.assertTrue(any("npm-cache" in s for s in res["skipped"]))
             self.assertTrue(any("gradle-caches" in s for s in res["skipped"]))
 
-            # When no GradleDaemon is running, old transforms-4 gets pruned
+            # Dry-run reports Gradle over-cap trim without deleting
+            dry = hygiene.clean_caches(config, [], now=now, dry_run=True)
+            self.assertTrue(any("gradle-caches: trimmed" in a for a in dry["actions"]))
+            self.assertTrue((gradle_caches / "transforms-4").exists())
+            self.assertTrue(npm_cacache.exists())
+
+            # Real run trims Gradle prunable entry (accounting for modules-2) and clears npm
             res2 = hygiene.clean_caches(config, [], now=now, dry_run=False)
             self.assertFalse((gradle_caches / "transforms-4").exists())
-            self.assertTrue(any("gradle-caches" in a for a in res2["actions"]))
+            self.assertTrue((gradle_caches / "modules-2" / "jar").exists())
+            self.assertFalse(npm_cacache.exists())
+            self.assertTrue(any("npm-_cacache" in a for a in res2["actions"]))
 
-    def test_docker_image_selection_keeps_active_allowlisted_and_recent(self):
+    def test_docker_image_selection_uses_local_seen_and_last_tag_times(self):
         now = time.time()
-        old_ts = now - 45 * 86400
-        recent_ts = now - 5 * 86400
+        old_local = now - 45 * 86400
+        recent_local = now - 5 * 86400
         images = [
-            ("sha256:swift", "swift:6.4.1-noble", old_ts),
-            ("sha256:swift", "swift:alias", old_ts),
-            ("sha256:running", "openclaw:current", old_ts),
-            ("sha256:stopped", "valkey:8-alpine", old_ts),
-            ("sha256:stale", "niterra-portal:old", old_ts),
-            ("sha256:recent", "niterra-portal:new", recent_ts),
+            ("sha256:swift", "swift:6.4.1-noble", old_local),
+            ("sha256:swift", "swift:alias", old_local),
+            ("sha256:running", "openclaw:current", old_local),
+            ("sha256:stopped", "valkey:8-alpine", old_local),
+            # Freshly pulled upstream image with no LastTagTime -> seeded with now, NOT pruned
+            ("sha256:pulled-today", "node:22", None),
+            # Previously seen unused > 30d ago -> pruned
+            ("sha256:stale-seen", "niterra-portal:old", None),
+            # Locally built > 30d ago (LastTagTime old, never seen active) -> pruned
+            ("sha256:stale-tag", "niterra-portal:built-old", old_local),
+            # Locally built 5d ago -> kept
+            ("sha256:recent-tag", "niterra-portal:new", recent_local),
         ]
-        prunable = hygiene.select_prunable_docker_images(
+        prunable, updated_seen = hygiene.select_prunable_docker_images(
             images,
             used_ids={"sha256:running", "sha256:stopped"},
+            seen_timestamps={"sha256:stale-seen": old_local, "sha256:gone": old_local},
             keep_patterns=["swift:*"],
             max_age_days=30,
             now=now,
         )
-        self.assertEqual(prunable, ["niterra-portal:old"])
+        self.assertEqual(prunable, ["niterra-portal:old", "niterra-portal:built-old"])
+        self.assertNotIn("sha256:gone", updated_seen)
+        self.assertEqual(updated_seen["sha256:pulled-today"], now)
+        self.assertEqual(updated_seen["sha256:running"], now)
+
+    def test_run_cmd_catches_timeout_and_run_hygiene_isolates_section_errors(self):
+        res = hygiene.run_cmd(["python3", "-c", "import time; time.sleep(5)"], timeout=0.05)
+        self.assertEqual(res.returncode, 124)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = dict(
+                hygiene.DEFAULT_CONFIG,
+                home=tmp,
+                worktreesRoot=str(pathlib.Path(tmp) / "wt"),
+                stateDir=str(pathlib.Path(tmp) / "state"),
+            )
+            with patch.object(hygiene, "clean_docker", side_effect=RuntimeError("boom")):
+                report = hygiene.run_hygiene(config, dry_run=False)
+            self.assertIn("disk", report)
+            self.assertTrue((pathlib.Path(tmp) / "state" / "last-run.json").is_file())
+            self.assertTrue(any("boom" in e for e in report["docker"]["errors"]))
 
     def test_disk_high_water_marker_toggles(self):
         with tempfile.TemporaryDirectory() as tmp:

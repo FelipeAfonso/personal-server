@@ -44,13 +44,15 @@ in
     description = "Weekly storage hygiene for worktrees, caches, and Docker";
     after = [ "docker.service" ];
     wants = [ "docker.service" ];
+    restartIfChanged = false;
+    stopIfChanged = false;
     serviceConfig = {
       Type = "oneshot";
       User = "felipe";
       Group = "users";
       SupplementaryGroups = [ "docker" ];
       ExecStart = "${hygieneTool}/bin/rlyeh-storage-hygiene";
-      TimeoutStartSec = "30min";
+      TimeoutStartSec = "1h";
       Nice = 10;
       IOSchedulingClass = "idle";
     };
@@ -59,8 +61,8 @@ in
   systemd.timers.rlyeh-storage-hygiene = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
-      # Sunday 04:30 local time, after Turso daily backup (03:00) and nix-optimise (04:05).
-      OnCalendar = "Sun *-*-* 04:30:00 America/Sao_Paulo";
+      # Sunday 06:30 local time, after the 02:00-06:00 weekend maintenance window.
+      OnCalendar = "Sun *-*-* 06:30:00 America/Sao_Paulo";
       Persistent = true;
       RandomizedDelaySec = "15min";
     };

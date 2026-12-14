@@ -212,8 +212,9 @@ maintenance decision. Reboots are always deferred. Deployment verifies SSH,
 Tailscale, and the same T3 launcher and listener processes and service
 definitions. An independent ten-minute watchdog restores
 the previous system if activation or health checks fail. The previous system
-and current candidate have GC roots; run evidence and failed clones remain
-available without pinning every old system closure.
+has a GC root (`previous-root`), while the temporary `candidate` GC root is
+released after each run so failed or superseded builds do not pin old system
+closures between runs; run evidence and failed clones remain available.
 
 Inspect scheduling and the latest result:
 
