@@ -41,6 +41,8 @@ bind on `0.0.0.0`; inspect the current firewall if exposure matters to the task
 rather than assuming every interface or future configuration is identical.
 
 `tailscale serve` can provide HTTPS within the tailnet. Inspect existing
-routes before changing them. Never enable `tailscale funnel`, run
+routes before changing them. Miskatonic serves `x86sim` on tailnet HTTPS port
+8443 (`https://miskatonic.bass-pirarucu.ts.net:8443`, MCP at `/mcp`; see
+`ios-sim.md`) alongside port 443. Never enable `tailscale funnel`, run
 `tailscale up/down/logout`, or change ACLs without an explicit request.
 Never modify T3 Code's service, relay, port 3773, or `~/.t3` on either host.

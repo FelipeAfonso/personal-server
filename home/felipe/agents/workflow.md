@@ -62,6 +62,7 @@ Read only the references relevant to the current action, under
 - `tools.md` when a required integration or skill is unavailable or failing.
 - `previews.md` before starting a preview or persistent process.
 - `fleet.md` before remote-machine or network administration.
+- `ios-sim.md` when testing web apps in Mobile Safari or building and testing iOS apps via `x86sim` on miskatonic.
 - `maintenance.md` when changing global instructions or debugging writing hooks.
 
 Treat installed tools and authentication as things to verify when needed.
