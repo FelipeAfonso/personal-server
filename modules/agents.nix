@@ -25,6 +25,14 @@
     };
   };
 
+  # Start Docker after tailscaled on normal boots (paired with ip_nonlocal_bind
+  # in modules/network.nix for slow-uplink / power-outage boots where tailscale0
+  # gets its IPv4 address after dockerd starts).
+  systemd.services.docker = {
+    after = [ "tailscaled.service" ];
+    wants = [ "tailscaled.service" ];
+  };
+
   # T3 Code server: `bunx t3 connect` (run once, credential in ~felipe/.t3)
   # provisions its OWN self-updating systemd user service (t3code.service,
   # ~/.t3/runtime/service-launcher.mjs) wired to the T3 Connect relay. Don't
