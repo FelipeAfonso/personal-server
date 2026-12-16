@@ -27,6 +27,11 @@
   # in openresolv's "static" source, so DHCP churn never removes them.
   networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
 
+  # Let Docker publish ports on the tailnet address before tailscaled has
+  # brought it up. Docker doesn't retry a failed port bind at boot, so when
+  # Tailscale came up late the OpenClaw gateway stayed down (2026-12-15).
+  boot.kernel.sysctl."net.ipv4.ip_nonlocal_bind" = 1;
+
   networking.firewall = {
     enable = true;
     trustedInterfaces = [ "tailscale0" ];
