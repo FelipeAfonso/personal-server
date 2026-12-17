@@ -68,11 +68,11 @@
     "secrets": {
       "flake": false,
       "locked": {
-        "lastModified": 1788392182,
-        "narHash": "sha256-019r18+wdlfRuoCAUjV7mtw1BaQHfXgD2zzI/7QBZOQ=",
+        "lastModified": 1797474924,
+        "narHash": "sha256-9ln+IkDGAgG+lYZVP32zkZsD74c6vkNB/Po/So4dP+o=",
         "ref": "refs/heads/main",
-        "rev": "ed5e837e7d4cb72a19908c6bc1581d35fb1893cf",
-        "revCount": 11,
+        "rev": "d89caaa50fe85da4939f8c9b33ec115abb22ee15",
+        "revCount": 12,
         "type": "git",
         "url": "ssh://git@github.com-secrets/FelipeAfonso/secrets.git"
       },
