@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>shoggoth</title>
+  <desc>The shoggoth icon on an opaque square: iOS paints transparency black and rounds the corners itself.</desc>
+  <rect width="256" height="256" fill="#16201e"/>
+  <g transform="translate(128 128) scale(.74) translate(-126 -123)">
+  <path d="M12 224C4 196 22 184 22 162C22 136 40 120 60 112C76 106 78 92 88 72C104 38 128 22 158 22C202 22 224 52 224 92V166A17 17 0 0 1 190 166V94C190 70 180 56 160 56C138 56 130 74 132 96C134 116 152 126 154 150C156 168 148 178 156 194C162 206 162 214 160 224Z" fill="#2f8f83"/>
+  <path d="M172 224V206A35 24 0 0 1 242 206V224Z" fill="#f4cf5d"/>
+  <circle cx="90" cy="148" r="38" fill="#f4cf5d"/>
+  <circle cx="104" cy="157" r="19" fill="#0f1514"/>
+  <circle cx="48" cy="192" r="16" fill="#f4cf5d"/>
+  <circle cx="54" cy="195" r="8" fill="#0f1514"/>
+  <circle cx="126" cy="200" r="13" fill="#f4cf5d"/>
+  <circle cx="131" cy="201" r="6.5" fill="#0f1514"/>
+  <circle cx="120" cy="66" r="12" fill="#f4cf5d"/>
+  <circle cx="125" cy="69" r="6" fill="#0f1514"/>
+  </g>
+</svg>
