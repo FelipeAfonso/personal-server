@@ -4,6 +4,11 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+    # Only Home Assistant comes from here: 2026.12.2 replaces the vulnerable
+    # orjson, and the main nixpkgs pin is older. Remove this input, and the
+    # package line in modules/home-automation.nix, once that pin has it.
+    nixpkgs-home-assistant.url = "github:NixOS/nixpkgs/0e38b80e89954d74990f056730ca713b6d95cdd6";
+
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
