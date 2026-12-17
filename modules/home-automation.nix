@@ -50,6 +50,35 @@ let
     magick $out/favicon-16x16.png $out/favicon-32x32.png $out/favicon.ico
     cp ${manifest} $out/manifest.json
   '';
+
+  # Home Assistant ignores `http:` in YAML after its first start and takes it
+  # only as a trial: unless someone confirms it in the UI within five minutes,
+  # it goes back to the defaults and answers Caddy with 400. Its own storage
+  # file, with these values as "stable", skips the trial.
+  httpSettings = pkgs.writeText "home-assistant-http.json" (builtins.toJSON {
+    version = 3;
+    minor_version = 2;
+    key = "http";
+    data = {
+      stable = {
+        server_host = [ "127.0.0.1" ];
+        server_port = 8123;
+        use_x_forwarded_for = true;
+        trusted_proxies = [ "127.0.0.1/32" ];
+        cors_allowed_origins = [ "https://cast.home-assistant.io" ];
+        login_attempts_threshold = -1;
+        ip_ban_enabled = true;
+        ssl_profile = "intermediate_v6";
+        ssl_peer_certificate_remote = false;
+        use_x_frame_options = true;
+        created_at = "2026-12-17T00:00:00+00:00";
+        error = null;
+        error_message = null;
+      };
+      pending = null;
+      yaml_migration_done = true;
+    };
+  });
 in
 {
   sops.secrets = {
@@ -127,17 +156,19 @@ in
       # Any core setting here, time zone included, locks the location, language
       # and units in the UI. They are private, so onboarding sets them.
       homeassistant.time_zone = null;
-      http = {
-        server_host = [ "127.0.0.1" ];
-        use_x_forwarded_for = true;
-        trusted_proxies = [ "127.0.0.1" ];
-      };
       # Editable from the UI, stored next to the rest of its state.
       "automation ui" = "!include automations.yaml";
       "scene ui" = "!include scenes.yaml";
       "script ui" = "!include scripts.yaml";
     };
   };
+  # First start only. After that the file belongs to Home Assistant.
+  systemd.services.home-assistant.preStart = ''
+    if [ ! -e /var/lib/hass/.storage/http ]; then
+      mkdir -p /var/lib/hass/.storage
+      install -m 0600 ${httpSettings} /var/lib/hass/.storage/http
+    fi
+  '';
   systemd.tmpfiles.rules = [
     "f /var/lib/hass/automations.yaml 0600 hass hass - []"
     "f /var/lib/hass/scenes.yaml 0600 hass hass - []"
