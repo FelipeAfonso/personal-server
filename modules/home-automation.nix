@@ -8,7 +8,8 @@
 #   https://shog.felipeafonso.com  Zigbee2MQTT panel (no login of its own)
 #
 # Both names resolve to the tailnet address, so only tailnet devices reach
-# them. Nothing is opened on the LAN or the internet.
+# them. Nothing is opened to the internet. On the LAN, only the Matter bridge
+# is, because the Echo speakers control the switches through it.
 #
 # Restore: stop the service, untar ~/backups/home-automation/<latest> into /,
 # start it. The Zigbee network key is also in the secrets repo.
@@ -19,6 +20,7 @@ let
   homeDomain = "casa.felipeafonso.com";
   zigbeeDomain = "shog.felipeafonso.com";
   zigbeePort = 8098;
+  lanInterface = "enp2s0";
   dongle = "/dev/serial/by-id/usb-Itead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_76082f47d7a0f011aac32881bb936ffa-if00-port0";
   backupDir = "/home/felipe/backups/home-automation";
 
@@ -92,6 +94,11 @@ in
     # VERCEL_API_TOKEN and VERCEL_TEAM_ID, for the DNS-01 challenge. The
     # token must be a classic one from the dashboard: the CLI cannot mint it.
     acme-vercel-env.sopsFile = "${inputs.secrets}/home-rlyeh.yaml";
+    # Long-lived Home Assistant token, for the Matter bridge.
+    matter-hub-token = {
+      sopsFile = "${inputs.secrets}/matter-rlyeh.yaml";
+      restartUnits = [ "home-assistant-matter-hub.service" ];
+    };
   };
 
   services.mosquitto = {
@@ -144,6 +151,10 @@ in
 
   services.home-assistant = {
     enable = true;
+    # Same override as the module's default package.
+    package = inputs.nixpkgs-home-assistant.legacyPackages.${pkgs.stdenv.hostPlatform.system}.home-assistant.overrideAttrs {
+      doInstallCheck = false;
+    };
     extraComponents = [
       "google_translate"
       "isal"
@@ -175,6 +186,28 @@ in
     "f /var/lib/hass/scripts.yaml 0600 hass hass - {}"
     "d ${backupDir} 0700 root root -"
   ];
+
+  # Publishes chosen Home Assistant entities to Alexa as Matter devices. Which
+  # ones, and the pairing, live in /var/lib/private/home-assistant-matter-hub.
+  # The web interface shows the pairing code, so it answers on loopback only.
+  services.home-assistant-matter-hub = {
+    enable = true;
+    accessTokenFile = config.sops.secrets.matter-hub-token.path;
+    settings = {
+      homeAssistantUrl = "http://127.0.0.1:8123";
+      httpIpWhitelist = [ "127.0.0.1" "::1" "::ffff:127.0.0.1" ];
+      mdnsNetworkInterface = lanInterface;
+    };
+  };
+  systemd.services.home-assistant-matter-hub = {
+    after = [ "home-assistant.service" ];
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = 10;
+    };
+  };
+  # Matter and mDNS. Alexa only finishes pairing on 5540.
+  networking.firewall.interfaces.${lanInterface}.allowedUDPPorts = [ 5353 5540 ];
 
   # The names point at a private address, so Let's Encrypt can only validate
   # them through DNS, which Vercel hosts.
@@ -245,7 +278,8 @@ in
       # for live JSON state. Anything above is a real failure.
       tar -C / -czf "$out.partial" \
         --exclude='home-assistant_v2.db*' --exclude='*.log*' \
-        var/lib/zigbee2mqtt var/lib/hass || [ $? -eq 1 ]
+        var/lib/zigbee2mqtt var/lib/hass \
+        var/lib/private/home-assistant-matter-hub || [ $? -eq 1 ]
       mv "$out.partial" "$out"
       find ${backupDir} -name 'home-automation-*.tar.gz' -mtime +14 -delete
     '';
