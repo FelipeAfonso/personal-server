@@ -49,6 +49,57 @@ def write_atomic(dest, fill, mode):
         raise
 
 
+def symlink_atomic(dest, target):
+    for attempt in range(32):
+        candidate = dest.with_name(f".{dest.name}.{os.getpid()}.{attempt}.tmp")
+        try:
+            os.symlink(target, candidate)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError(f"Could not allocate temporary symlink beside {dest}")
+    try:
+        os.replace(candidate, dest)
+    except BaseException:
+        if os.path.lexists(candidate):
+            os.unlink(candidate)
+        raise
+
+
+def link_t3_antigravity_rules(home):
+    """Link ~/.gemini/config/AGENTS.md into each T3 Code Antigravity config dir.
+
+    T3 Code runs `agy acp` with an isolated --gemini-dir under
+    ~/.t3/userdata/providers/antigravity/<id> and links skills and
+    mcp_config.json from ~/.gemini/config, but omits AGENTS.md.
+    """
+    source = home / ".gemini/config/AGENTS.md"
+    if not source.is_file() or source.is_symlink():
+        return
+    t3_home = home / ".t3"
+    providers = t3_home / "userdata/providers/antigravity"
+    if not providers.is_dir():
+        return
+    for ancestor in (t3_home, t3_home / "userdata", t3_home / "userdata/providers", providers):
+        if ancestor.is_symlink():
+            return
+    target = str(source)
+    for instance in sorted(providers.iterdir()):
+        if instance.is_symlink() or not instance.is_dir():
+            continue
+        config_dir = instance / "config"
+        if config_dir.is_symlink() or not config_dir.is_dir():
+            continue
+        dest = config_dir / "AGENTS.md"
+        if dest.is_symlink():
+            if os.readlink(dest) == target:
+                continue
+        elif os.path.lexists(dest):
+            move_aside(dest)
+        symlink_atomic(dest, target)
+
+
 def move_aside(dest):
     backup = dest.with_name(dest.name + ".hm-bak")
     number = 1
@@ -102,6 +153,8 @@ def sync(sources, home, manifest):
         remove(home, name)
     for name, source in files.items():
         install(home, source, name, name in previous)
+    if ".gemini/config/AGENTS.md" in files:
+        link_t3_antigravity_rules(home)
     # Written last: an interrupted run finds its own copies identical next time.
     content = json.dumps(sorted(files), indent=2) + "\n"
     write_atomic(manifest, lambda path: Path(path).write_text(content), 0o644)

@@ -152,6 +152,9 @@ Rlyeh installs these files through Home Manager during `nixos-rebuild switch`.
 Skills, shared references, and `~/.gemini/config/AGENTS.md` are copied as
 regular read-only files by `home/felipe/agents/install-files.py`, not linked:
 Antigravity resolves symlinks and refuses to read anything under `/nix/store`.
+The installer also links `~/.gemini/config/AGENTS.md` into each existing T3 Code
+Antigravity provider config directory (`~/.t3/userdata/providers/antigravity/*/config/`),
+where T3 Code links `skills` and `mcp_config.json` but omits `AGENTS.md`.
 Each rebuild updates the copies and removes ones dropped from the config, using
 the manifest in `~/.local/state/agent-files/`. Add new agent files to
 `copiedAgentFiles` or `sharedSkills` in `home/felipe/default.nix`. Test the

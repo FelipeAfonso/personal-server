@@ -90,6 +90,40 @@ class InstallFilesTest(unittest.TestCase):
         self.assertEqual(list(elsewhere.iterdir()), [])
         self.assertFalse((self.home / "AGENTS.md").exists())
 
+    def test_links_antigravity_rules_into_t3_provider_dirs(self):
+        self.sources[".gemini/config/AGENTS.md"] = str(self.store / "AGENTS.md")
+        first = self.home / ".t3/userdata/providers/antigravity/aaa/config"
+        second = self.home / ".t3/userdata/providers/antigravity/bbb/config"
+        first.mkdir(parents=True)
+        second.mkdir(parents=True)
+        (second / "AGENTS.md").write_text("custom")
+        self.sync()
+        target = str(self.home / ".gemini/config/AGENTS.md")
+        self.assertEqual(os.readlink(first / "AGENTS.md"), target)
+        self.assertEqual(os.readlink(second / "AGENTS.md"), target)
+        self.assertEqual((second / "AGENTS.md.hm-bak").read_text(), "custom")
+        before = (first / "AGENTS.md").lstat()
+        self.sync()
+        after = (first / "AGENTS.md").lstat()
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+
+    def test_replaces_stale_t3_antigravity_symlink_and_skips_symlinked_dirs(self):
+        self.sources[".gemini/config/AGENTS.md"] = str(self.store / "AGENTS.md")
+        real_config = self.home / ".t3/userdata/providers/antigravity/aaa/config"
+        real_config.mkdir(parents=True)
+        (real_config / "AGENTS.md").symlink_to("/nonexistent/old-AGENTS.md")
+        outside = self.home / "outside"
+        outside.mkdir()
+        linked_instance = self.home / ".t3/userdata/providers/antigravity/bbb"
+        linked_instance.mkdir()
+        (linked_instance / "config").symlink_to(outside)
+        self.sync()
+        self.assertEqual(
+            os.readlink(real_config / "AGENTS.md"),
+            str(self.home / ".gemini/config/AGENTS.md"),
+        )
+        self.assertEqual(list(outside.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()
