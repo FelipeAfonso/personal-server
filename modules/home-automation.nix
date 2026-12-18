@@ -9,7 +9,7 @@
 #
 # Both names resolve to the tailnet address, so only tailnet devices reach
 # them. Nothing is opened to the internet. On the LAN, only the Matter bridge
-# is, because the Echo speakers control the switches through it.
+# and Tuya local discovery ports are open.
 #
 # Restore: stop the service, untar ~/backups/home-automation/<latest> into /,
 # start it. The Zigbee network key is also in the secrets repo.
@@ -23,6 +23,7 @@ let
   lanInterface = "enp2s0";
   dongle = "/dev/serial/by-id/usb-Itead_Sonoff_Zigbee_3.0_USB_Dongle_Plus_V2_76082f47d7a0f011aac32881bb936ffa-if00-port0";
   backupDir = "/home/felipe/backups/home-automation";
+  haPkgs = inputs.nixpkgs-home-assistant.legacyPackages.${pkgs.stdenv.hostPlatform.system};
 
   # Replacements for the icons Home Assistant ships, under the same names, so
   # "Add to Home Screen" on the iPhone gets the shoggoth.
@@ -152,9 +153,12 @@ in
   services.home-assistant = {
     enable = true;
     # Same override as the module's default package.
-    package = inputs.nixpkgs-home-assistant.legacyPackages.${pkgs.stdenv.hostPlatform.system}.home-assistant.overrideAttrs {
+    package = haPkgs.home-assistant.overrideAttrs {
       doInstallCheck = false;
     };
+    customComponents = [
+      haPkgs.home-assistant-custom-components.tuya_local
+    ];
     extraComponents = [
       "google_translate"
       "isal"
@@ -206,8 +210,9 @@ in
       RestartSec = 10;
     };
   };
-  # Matter and mDNS. Alexa only finishes pairing on 5540.
-  networking.firewall.interfaces.${lanInterface}.allowedUDPPorts = [ 5353 5540 ];
+  # Matter and mDNS (Alexa only finishes pairing on 5540), plus Tuya local
+  # discovery broadcasts (6666, 6667, and 7000 for protocol 3.5).
+  networking.firewall.interfaces.${lanInterface}.allowedUDPPorts = [ 5353 5540 6666 6667 7000 ];
 
   # The names point at a private address, so Let's Encrypt can only validate
   # them through DNS, which Vercel hosts.
