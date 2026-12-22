@@ -1,5 +1,10 @@
-format = """$directory$git_branch$git_status$cmd_duration
+format = """$hostname$directory$git_branch$git_status$cmd_duration
 $character"""
+
+[hostname]
+ssh_only = false
+format = "[$hostname]($style) "
+style = "bold green"
 
 [directory]
 truncation_length = 3
