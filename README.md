@@ -139,7 +139,7 @@ and install under `~/.agents/references/`; the global instructions say when
 to read each file. Shared references sync to the desktop, while each machine
 owns its own operations reference. Check the links as part of deployment.
 Every PR is reviewed by the [pr-review skill](home/felipe/agents/skills/pr-review/SKILL.md)
-instead of a paid review bot. Its script reviews with Fable, falls back to
+instead of a paid review bot. Its script reviews with Opus 5.6, falls back to
 Neon when the Claude subscription's weekly allowance runs low, and posts the
 findings on the PR. Test it with
 `python3 home/felipe/agents/skills/pr-review/scripts/test_pr_review.py`.
@@ -186,11 +186,12 @@ The store-owned runner creates a separate clone under
 `~/code/personal/personal-server-maintenance/`, updates `nixpkgs`, `disko`,
 `home-manager`, and `sops-nix`, and keeps the private secrets input pinned.
 It runs `nix flake check` and builds the full system. A failed build gets
-one repair attempt from the newest Neon at high effort through `agy`; Fable
+one repair attempt from the newest Neon at high effort through `agy`; Opus 5.6
 independently reviews the final changes at high effort through `claude`. Both
 use Felipe's existing subscription logins. Missing models, expired
 authentication, and quota failures stop the run; there is no paid API or AI
-credit fallback. Models follow the installed bucket catalog.
+credit fallback. Models follow the bucket catalog, with the reviewer id pinned
+in `modules/maintenance.nix`.
 
 Agents run as Felipe in temporary systemd services with a private PID
 namespace and a read-only system. They get file tools only and run no

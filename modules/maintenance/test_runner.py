@@ -43,9 +43,9 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(settings["useG1Credits"])
         self.assertEqual(settings["modelProvider"], "")
         self.assertNotIn("--dangerously-skip-permissions", repair)
-        review = runner.agent_command(config, "review", "fable", 900, {"type": "object"})
+        review = runner.agent_command(config, "review", "claude-opus-5-6", 900, {"type": "object"})
         self.assertEqual(review[review.index("--tools") + 1], "Read,Grep,Glob")
-        self.assertEqual(review[review.index("--model") + 1], "fable")
+        self.assertEqual(review[review.index("--model") + 1], "claude-opus-5-6")
         self.assertIn("--safe-mode", review)
         self.assertNotIn("--dangerously-skip-permissions", review)
         self.assertFalse(any("Bash" in part for part in review))
@@ -187,7 +187,7 @@ class PolicyTests(unittest.TestCase):
             instance.checkout = pathlib.Path(directory)
             instance.run_dir = pathlib.Path(directory)
             instance.base = "base"
-            instance.models = {"review": "fable"}
+            instance.models = {"review": "claude-opus-5-6"}
             instance.write_diff = lambda *revisions: None
             instance.agent = lambda *args: '{"approved": false, "issues": ["Unsafe change"]}'
             with self.assertRaises(runner.MaintenanceError):
@@ -199,7 +199,7 @@ class PolicyTests(unittest.TestCase):
             instance.checkout = pathlib.Path(directory)
             instance.run_dir = pathlib.Path(directory)
             instance.base = "base"
-            instance.models = {"review": "fable"}
+            instance.models = {"review": "claude-opus-5-6"}
             instance.write_diff = lambda *revisions: None
             instance.agent = lambda *args: "Not JSON"
             with self.assertRaises(ValueError):

@@ -65,29 +65,29 @@ new file mode 100644
 
 
 class ChoosingTheReviewer(unittest.TestCase):
-    def test_fable_reviews_while_allowance_is_healthy(self):
+    def test_opus_reviews_while_allowance_is_healthy(self):
         self.assertEqual(classes(review.order_candidates(readings(28, 17))),
-                         ["fable", "neon"])
+                         ["opus", "neon"])
 
     def test_unknown_usage_follows_preference(self):
-        self.assertEqual(classes(review.order_candidates(readings())), ["fable", "neon"])
-        self.assertEqual(classes(review.order_candidates({})), ["fable", "neon"])
+        self.assertEqual(classes(review.order_candidates(readings())), ["opus", "neon"])
+        self.assertEqual(classes(review.order_candidates({})), ["opus", "neon"])
 
     def test_threshold_is_thirty_percent_remaining(self):
-        self.assertEqual(classes(review.order_candidates(readings(69, 10)))[0], "fable")
+        self.assertEqual(classes(review.order_candidates(readings(69, 10)))[0], "opus")
         self.assertEqual(classes(review.order_candidates(readings(70, 10)))[0], "neon")
 
-    def test_low_google_allowance_changes_nothing_for_fable(self):
+    def test_low_google_allowance_changes_nothing_for_opus(self):
         self.assertEqual(classes(review.order_candidates(readings(40, 95))),
-                         ["fable", "neon"])
+                         ["opus", "neon"])
 
     def test_both_low_takes_the_fuller_allowance(self):
-        self.assertEqual(classes(review.order_candidates(readings(80, 95)))[0], "fable")
+        self.assertEqual(classes(review.order_candidates(readings(80, 95)))[0], "opus")
         self.assertEqual(classes(review.order_candidates(readings(95, 80)))[0], "neon")
 
     def test_spent_allowance_goes_last(self):
         self.assertEqual(classes(review.order_candidates(readings(100, 90))),
-                         ["neon", "fable"])
+                         ["neon", "opus"])
 
     def test_explanation_names_the_reason(self):
         usage_now = readings(75, 40)
@@ -96,8 +96,8 @@ class ChoosingTheReviewer(unittest.TestCase):
         self.assertIn("Neon reviews because the Anthropic weekly allowance is at or below 30%",
                       text)
         self.assertIn("Google 60% of the week left", text)
-        preferred = review.explain_choice(("fable", "anthropic", "high"), readings(17, None))
-        self.assertIn("Fable is the review preference", preferred)
+        preferred = review.explain_choice(("opus", "anthropic", "high"), readings(17, None))
+        self.assertIn("Opus is the review preference", preferred)
         self.assertIn("Google weekly allowance unknown", preferred)
 
     def test_neon_review_settings_are_read_only_and_unmetered(self):
@@ -168,7 +168,7 @@ class PostingTheReview(unittest.TestCase):
 
     def test_no_findings(self):
         empty = review.clean_review({"summary": "Fine.", "findings": []})
-        payload = review.build_review(empty, self.files, "Claude Fable 5.2", "felipe",
+        payload = review.build_review(empty, self.files, "Claude Opus 5.6", "felipe",
                                       "abc1234def", "product", "why")
         self.assertIn("No findings.", payload["body"])
 
@@ -186,7 +186,7 @@ class PostingTheReview(unittest.TestCase):
         kept = review.clean_review(raw, review.FOLLOW_UP_SEVERITIES)["findings"]
         self.assertEqual([item["severity"] for item in kept], ["blocker", "major"])
         payload = review.build_review({"summary": "s", "findings": kept}, self.files,
-                                      "Claude Fable 5.2", "felipe", "abc1234def",
+                                      "Claude Opus 5.6", "felipe", "abc1234def",
                                       "reasoning", "why", follow_up=True)
         self.assertIn("follow-up review (blocker and major findings only)", payload["body"])
         self.assertIn("{round_rule}", review.PROMPT)
@@ -224,15 +224,27 @@ class PostingTheReview(unittest.TestCase):
         self.assertEqual(heads, {one: 1})
         self.assertEqual(review.MAX_ROUNDS, 2)
 
-    def test_fable_never_runs_above_high(self):
+    def test_opus_never_runs_above_high(self):
         class Usage:
             find_cli = staticmethod(lambda name: "/bin/true")
         for effort in ("xhigh", "max"):
             with self.assertRaisesRegex(review.ReviewError, "medium or high"):
-                review.run_claude(Usage, "fable", effort, "prompt", None)
-        self.assertEqual(review.CANDIDATES[0], ("fable", "anthropic", "high"))
+                review.run_claude(Usage, "opus", effort, "prompt", None)
+        self.assertEqual(review.CANDIDATES[0], ("opus", "anthropic", "high"))
 
-    def test_effort_override_applies_to_fable_only(self):
+    def test_opus_runs_by_its_pinned_id(self):
+        class Usage:
+            find_cli = staticmethod(lambda name: "/bin/claude")
+        reply = {"structured_output": {"summary": "s", "findings": []},
+                 "modelUsage": {"claude-haiku-5-5": {}, "claude-opus-5-6": {}}}
+        done = review.subprocess.CompletedProcess([], 0, json.dumps(reply), "")
+        with mock.patch.object(review, "run", return_value=done) as run:
+            _, display = review.run_claude(Usage, "opus", "high", "prompt", None)
+        command = run.call_args[0][0]
+        self.assertEqual(command[command.index("--model") + 1], "claude-opus-5-6")
+        self.assertEqual(display, "Claude Opus 5.6")
+
+    def test_effort_override_applies_to_opus_only(self):
         seen = []
         def runner(usage_module, model, effort, prompt, workdir):
             seen.append((model, effort))
@@ -241,7 +253,7 @@ class PostingTheReview(unittest.TestCase):
                 mock.patch.object(review, "run_agy", runner), \
                 self.assertRaises(review.ReviewError):
             review.review_with(review.CANDIDATES, None, "p", None, "medium")
-        self.assertEqual(seen, [("fable", "medium"), ("neon", "xhigh")])
+        self.assertEqual(seen, [("opus", "medium"), ("neon", "xhigh")])
 
     def test_marker_round_trip(self):
         sha = "a" * 40
@@ -250,12 +262,12 @@ class PostingTheReview(unittest.TestCase):
 
     def test_failed_reviewer_is_the_stated_reason(self):
         text = review.explain_choice(("neon", "google", "xhigh"),
-                                     readings(28, 20), failed=["fable"])
-        self.assertIn("Neon reviews because Fable did not finish", text)
+                                     readings(28, 20), failed=["opus"])
+        self.assertIn("Neon reviews because Opus did not finish", text)
         self.assertNotIn("at or below", text)
 
     def test_display_names(self):
-        self.assertEqual(review.claude_display("claude-fable-5-2"), "Claude Fable 5.2")
+        self.assertEqual(review.claude_display("claude-opus-5-6"), "Claude Opus 5.6")
         self.assertEqual(review.claude_display("claude-opus-5-5-20261001"), "Claude Opus 5.5")
 
     def test_agy_envelope(self):

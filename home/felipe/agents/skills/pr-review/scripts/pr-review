@@ -6,15 +6,15 @@ Run inside a checkout of the PR's repository:
     pr-review [PR number or URL] [--job auto|reasoning|product]
     pr-review --local [--base REF]      review committed work on HEAD, print only
 
-Fable reviews. Neon takes over when the Anthropic weekly allowance is at 30%
-or less, or when Fable does not finish. The job sets what the reviewer looks
+Opus 5.6 reviews. Neon takes over when the Anthropic weekly allowance is at 30%
+or less, or when Opus does not finish. The job sets what the reviewer looks
 for: Reasoning for code, Product for changes that are mostly UI. The reviewer
 reads the PR head in a temporary worktree, read-only, and its findings are
 posted as one GitHub review with inline comments.
 
 A PR gets at most two reviews: a full one, then one follow-up after fixes that
 reports only blocker and major findings. Later heads are not reviewed unless
---force is passed. Fable runs at medium or high effort, never above.
+--force is passed. Opus runs at medium or high effort, never above.
 
 Exit status: 0 no findings, or the PR already had its two reviews and this
 head was skipped; 1 findings to handle; 2 the review did not run.
@@ -39,15 +39,17 @@ REVIEW_TIMEOUT = 45 * 60
 MAX_FINDINGS = 15
 MAX_ROUNDS = 2  # reviewed heads per PR: the full review and one follow-up
 FOLLOW_UP_SEVERITIES = ("blocker", "major")
-FABLE_EFFORTS = ("medium", "high")  # Fable never runs above high
+OPUS_EFFORTS = ("medium", "high")  # Opus never runs above high
 MARKER = "<!-- pr-review:{sha} findings={count} -->"
 MARKER_PATTERN = re.compile(r"<!-- pr-review:([0-9a-f]{40}) findings=(\d+) -->")
 API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY")
 SEVERITIES = ("blocker", "major", "minor", "nit")
 
 # Reviewers in order of preference: (class, provider, effort). Review is a
-# Reasoning or Product job, and Fable holds both buckets. Neon is the fallback.
-CANDIDATES = [("fable", "anthropic", "high"), ("neon", "google", "xhigh")]
+# Reasoning or Product job, and Opus holds both buckets. Neon is the fallback.
+CANDIDATES = [("opus", "anthropic", "high"), ("neon", "google", "xhigh")]
+# Pinned: the CLI's own `opus` alias can resolve to an older version.
+CLAUDE_MODELS = {"opus": "claude-opus-5-6"}
 PROVIDER_NAMES = {"anthropic": "Anthropic", "google": "Google"}
 # Settings for a Neon review, applied to that run only. The deny rules make it
 # read-only, reads outside the workspace are refused, and a spent allowance
@@ -303,7 +305,7 @@ def classify(files):
 # ---------- running the reviewer ----------
 
 def claude_display(model_id):
-    """claude-fable-5-2 -> Claude Fable 5.2"""
+    """claude-opus-5-6 -> Claude Opus 5.6"""
     parts = [part for part in model_id.split("-") if not re.fullmatch(r"\d{8}", part)]
     if not parts or parts[0] != "claude" or len(parts) < 2:
         return model_id
@@ -329,14 +331,15 @@ def run_claude(usage_module, model, effort, prompt, workdir):
     claude = usage_module.find_cli("claude")
     if not claude:
         raise ReviewError("claude CLI not found")
-    if effort not in FABLE_EFFORTS:
-        raise ReviewError(f"{model.capitalize()} runs at {' or '.join(FABLE_EFFORTS)} "
+    if effort not in OPUS_EFFORTS:
+        raise ReviewError(f"{model.capitalize()} runs at {' or '.join(OPUS_EFFORTS)} "
                           f"effort, not {effort}")
+    slug = CLAUDE_MODELS[model]
     # --restricted confines the file tools to the workspace; --safe-mode keeps
     # the user's hooks and global instructions out of the review. The tool list
     # is read-only, so no permission mode is needed.
     result = run(
-        [claude, "-p", "--model", model, "--effort", effort, "--safe-mode", "--restricted",
+        [claude, "-p", "--model", slug, "--effort", effort, "--safe-mode", "--restricted",
          "--tools", "Read,Grep,Glob",
          "--no-session-persistence", "--output-format", "json",
          "--json-schema", json.dumps(SCHEMA)],
@@ -352,8 +355,8 @@ def run_claude(usage_module, model, effort, prompt, workdir):
     review = output.get("structured_output")
     if not isinstance(review, dict):
         review = extract_json(str(output.get("result", "")))
-    model_id = next((name for name in output.get("modelUsage", {}) if model in name), None)
-    return review, claude_display(model_id) if model_id else f"Claude {model.capitalize()}"
+    model_id = next((name for name in output.get("modelUsage", {}) if model in name), slug)
+    return review, claude_display(model_id)
 
 
 def run_agy(usage_module, model, effort, prompt, workdir):
@@ -431,7 +434,7 @@ def review_with(candidates, usage_module, prompt, workdir, effort=None,
     for candidate in candidates:
         model, provider, bucket_effort = candidate
         runner = run_claude if provider == "anthropic" else run_agy
-        # --effort picks between Fable's two levels; the Neon fallback keeps its own.
+        # --effort picks between Opus's two levels; the Neon fallback keeps its own.
         level = effort if effort and provider == "anthropic" else bucket_effort
         print(f"Reviewing with {model.capitalize()} at {level} effort...", file=sys.stderr)
         try:
@@ -600,8 +603,8 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("pr", nargs="?", help="PR number or URL (default: current branch's PR)")
     parser.add_argument("--job", choices=("auto", "reasoning", "product"), default="auto")
-    parser.add_argument("--effort", choices=FABLE_EFFORTS,
-                        help="Fable's reasoning effort (default: high)")
+    parser.add_argument("--effort", choices=OPUS_EFFORTS,
+                        help="Opus's reasoning effort (default: high)")
     parser.add_argument("--local", action="store_true",
                         help="review HEAD against --base and print; no PR needed")
     parser.add_argument("--base", help="base ref for --local (default: origin's default)")

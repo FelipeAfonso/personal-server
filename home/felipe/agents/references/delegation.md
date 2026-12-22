@@ -16,14 +16,14 @@ Use separate worktrees for concurrent writers. Read-only workers can share a
 checkout. Don't create thin wrapper agents when a direct CLI call suffices.
 Select a bucket and set its model and effort explicitly. Use the current
 bucket table in the global instructions; do not infer effort from the model's
-name or apply a blanket setting. Fable uses high, or medium for light work,
+name or apply a blanket setting. Opus uses high, or medium for light work,
 and never xhigh or above. Neon uses high for Implementation and medium for
 Routine. Neon wrappers may use low.
 
 Neon workers only implement settled instructions. Give them acceptance
 criteria and return unresolved decisions to Reasoning. Use Reasoning for
 substantive technical review and Product for user-facing review; both are
-Fable, in a session that did not write the change.
+Opus, in a session that did not write the change.
 
 Check recent usage when it could affect model selection:
 `~/.agents/skills/pr-review/scripts/agent-usage` prints the weekly allowance
@@ -33,10 +33,11 @@ healthy worker on its task. Never switch to paid overages automatically.
 
 ## From Claude
 
-Use the client's supported Claude model and effort parameters for Fable. In
-T3 Code, start Neon with `delegate_task` on the Antigravity provider. Anywhere
-else, call the Antigravity CLI through Bash. Put `-p` last, because it takes
-the next argument as the prompt:
+Use the client's supported Claude model and effort parameters for Opus, with
+the full id `claude-opus-5-6`. If a tool takes only the `opus` alias, check
+what it resolves to first. In T3 Code, start Neon with `delegate_task` on the
+Antigravity provider. Anywhere else, call the Antigravity CLI through Bash. Put
+`-p` last, because it takes the next argument as the prompt:
 
 ```sh
 agy --model <newest neon id for the effort> --output-format json \
@@ -57,10 +58,10 @@ never work around a permission failure.
 
 Use native subagents when available and permitted. Check `opencode models`
 before selecting a provider there; native workers may not expose the catalog
-models. Fable requires the Claude CLI. For read-only work:
+models. Opus requires the Claude CLI. For read-only work:
 
 ```sh
-claude -p --model fable --effort high --permission-mode plan \
+claude -p --model claude-opus-5-6 --effort high --permission-mode plan \
   --tools "Read,Grep,Glob" "<self-contained prompt>"
 ```
 
@@ -70,12 +71,14 @@ normal permissions and prefer `--worktree <name>` for isolation. Never pass
 
 ## Catalog identifiers
 
-The catalog names two model classes: Fable and Neon. Always resolve a class
-to its newest generally available version; do not pin an older version unless
-Felipe asks for one.
+The catalog names Opus 5.6 and the Neon class. Felipe chose Opus 5.6 by version,
+so pass `claude-opus-5-6` in full. The `opus` alias depends on the client's
+version: Claude Code 2.1.353 still resolves it to Opus 5.5. That release also
+prints an `unrecognized_model` warning on stderr for the full id and runs it
+anyway. Antigravity lists Opus 5.5, which is not a substitute.
 
-The Claude CLI alias `fable` already resolves to the newest Fable, so pass the
-alias rather than a full model name.
+Resolve Neon to its newest generally available version; do not pin an older
+one unless Felipe asks for it.
 
 Antigravity ids follow `gemini-<version>-neon-<effort>`, for example
 `gemini-4-neon-high`. List them with `agy models` and pick the highest version

@@ -32,8 +32,8 @@ Options:
 
 - `--job reasoning|product` sets what the reviewer looks for. The default is
   Product when most changed lines are UI files, otherwise Reasoning.
-- `--effort medium` lowers Fable's effort for a small, low-risk change. The
-  default is high. Fable never runs above high, and the script refuses it.
+- `--effort medium` lowers Opus's effort for a small, low-risk change. The
+  default is high. Opus never runs above high, and the script refuses it.
 - `--dry-run` prints the review without posting it.
 - `--local [--base REF]` reviews committed work on `HEAD` before a PR exists,
   or in a repository that does not use PRs. It prints and posts nothing.
@@ -42,11 +42,11 @@ Options:
 
 ## Which model reviews
 
-Fable reviews at high effort, in a fresh session, whoever built the change.
+Opus 5.6 reviews at high effort, in a fresh session, whoever built the change.
 `--effort` does not change the Neon fallback.
 Neon at xhigh effort is the fallback. The script reads the weekly allowance
 on both subscriptions first. When 30% or less of the Anthropic week is left,
-Neon moves ahead of Fable unless the Google allowance is lower still, and a
+Neon moves ahead of Opus unless the Google allowance is lower still, and a
 spent allowance goes last. If the chosen model fails, the other one runs. The
 posted review says which model ran and why. Do not pick a reviewer by hand to save usage; the script already
 weighs it.

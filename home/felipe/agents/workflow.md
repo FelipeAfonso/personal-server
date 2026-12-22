@@ -42,7 +42,7 @@ Inspect the final diff and confirm the pushed commit matches the local one.
 Do not invent test results or treat pending CI as passed.
 
 Every PR gets an independent review before you report it ready. After
-opening a PR, run the `pr-review` skill. It reviews with Fable, falls back
+opening a PR, run the `pr-review` skill. It reviews with Opus, falls back
 to Neon when the Anthropic weekly allowance is low, and posts its findings
 on the PR. Fix real findings and answer the rest in the thread. Once every
 fix is pushed, review one more time. A PR gets two reviews at most; the

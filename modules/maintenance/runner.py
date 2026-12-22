@@ -295,7 +295,7 @@ class Runner:
         self.command(["gh", "auth", "status"], user=True)
         self.command([self.config["claude"], "auth", "status"], user=True, timeout=120)
         listing = self.command([self.config["agy"], "models"], user=True, timeout=120)
-        # Neon is listed per effort level. Claude resolves its own class alias.
+        # Neon is listed per effort level. The Claude model is a pinned id.
         self.models = {"repair": newest_model(listing, self.config["repairModel"]),
                        "review": self.config["reviewModel"]}
         self.command(["git", "clone", "--no-checkout", self.config["remote"], self.checkout], user=True)

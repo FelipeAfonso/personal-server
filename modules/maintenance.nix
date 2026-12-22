@@ -12,10 +12,10 @@ let
     user = "felipe";
     agy = "/home/felipe/.local/bin/agy";
     claude = "/home/felipe/.local/bin/claude";
-    # Model classes. The runner picks the newest Neon that agy lists; the
-    # Claude CLI resolves the Fable alias to its newest version itself.
+    # The runner picks the newest Neon that agy lists. Opus is pinned, because
+    # the Claude CLI's `opus` alias can resolve to an older version.
     repairModel = "neon";
-    reviewModel = "fable";
+    reviewModel = "claude-opus-5-6";
   });
   runner = pkgs.writeShellApplication {
     name = "rlyeh-maintenance";
