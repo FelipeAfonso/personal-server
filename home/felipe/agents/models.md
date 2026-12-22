@@ -36,8 +36,8 @@ of the change, within that limit.
 
 Two routes move Opus work to Neon without asking. When 30% or less of the
 Anthropic weekly allowance remains, new Implementation tasks go to Neon at high
-effort and `pr-review` hands reviews to Neon at xhigh. `pr-review` also does so
-when Opus does not finish. Reasoning and Product work stays on Opus.
+effort and `pr-review` hands reviews to Neon at xhigh, unless less of the Google
+week remains. `pr-review` also hands over when Opus does not finish. Reasoning and Product work stays on Opus.
 
 Choose quality over speed. Both models run on subscriptions. An exhausted
 allowance means waiting or using the other model where it suits the task;

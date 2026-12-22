@@ -23,7 +23,8 @@ and took Implementation from Neon the same day.
 Neon never takes high-level thinking. It returns unresolved decisions to
 Reasoning. Its one review role is the `pr-review` fallback at xhigh effort,
 used when 30% or less of the Anthropic weekly allowance remains or Opus
-does not finish. New Implementation tasks move to Neon under the same limit.
+does not finish. New Implementation tasks move to Neon under the same limit,
+unless less of the Google week remains.
 
 Each model has its own subscription and weekly window. Actual quota
 exhaustion means waiting, or Opus taking Business or Routine work that
