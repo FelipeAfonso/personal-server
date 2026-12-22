@@ -36,13 +36,16 @@ healthy worker on its task. Never switch to paid overages automatically.
 
 Use the client's supported Claude model and effort parameters for Opus, with
 the full id `claude-opus-5-6`. Claude Code's Agent tool takes only the `opus`
-alias, which can resolve to an older version. Omit its model when the session
-itself runs Opus 5.6, since a subagent inherits it. Otherwise use
-`delegate_task` in T3 Code, or run
-`claude -p --model claude-opus-5-6 --effort <bucket effort>` through Bash with
-the flags shown below. In T3 Code, start Neon with `delegate_task` on the
-Antigravity provider. Anywhere else, call the Antigravity CLI through Bash. Put
-`-p` last, because it takes the next argument as the prompt:
+alias, which can resolve to an older version. When the session itself runs Opus
+5.6, omit the tool's model so the subagent inherits it, and set its `effort` to
+the bucket's. Otherwise use `delegate_task` in T3 Code, or run the `claude -p`
+command under "From Antigravity or OpenCode" at the bucket's effort. That
+command is read-only; for edits, drop its `--permission-mode` and `--tools`
+flags and follow the editing guidance after it.
+
+In T3 Code, start Neon with `delegate_task` on the Antigravity provider.
+Anywhere else, call the Antigravity CLI through Bash. Put `-p` last, because it
+takes the next argument as the prompt:
 
 ```sh
 agy --model <newest neon id for the effort> --output-format json \
