@@ -13,11 +13,15 @@
 
   services.tailscale = {
     enable = true;
-    # Accept app connector routes (niterra-egress gives a fixed IP for
-    # IP-allowlisted production endpoints). "client" loosens rp_filter so
-    # replies on routed prefixes aren't dropped.
-    useRoutingFeatures = "client";
-    extraSetFlags = [ "--accept-routes" ];
+    # Advertise rlyeh as a Tailscale exit node so away-from-home devices can
+    # exit through Speedy Brasil's dedicated public IP (177.23.233.89) without
+    # the retired AWS niterra-egress bridge. Explicitly disable accept-routes
+    # so tailscale set clears the previous app-connector routing flag.
+    useRoutingFeatures = "server";
+    extraSetFlags = [
+      "--accept-routes=false"
+      "--advertise-exit-node"
+    ];
   };
 
   # Static fallback resolvers. tailscaled (resolvconf mode) snapshots the
