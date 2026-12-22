@@ -16,14 +16,15 @@ Use separate worktrees for concurrent writers. Read-only workers can share a
 checkout. Don't create thin wrapper agents when a direct CLI call suffices.
 Select a bucket and set its model and effort explicitly. Use the current
 bucket table in the global instructions; do not infer effort from the model's
-name or apply a blanket setting. Opus uses high, or medium for light work,
-and never xhigh or above. Neon uses high for Implementation and medium for
-Routine. Neon wrappers may use low.
+name or apply a blanket setting. Opus uses high for Reasoning and Product,
+or medium for light work, and medium for Implementation. It never uses xhigh or
+above. Neon uses high for Business and for Implementation work it takes over,
+and medium for Routine. Neon wrappers may use low.
 
-Neon workers only implement settled instructions. Give them acceptance
-criteria and return unresolved decisions to Reasoning. Use Reasoning for
-substantive technical review and Product for user-facing review; both are
-Opus, in a session that did not write the change.
+Neon workers only carry out settled instructions. Give them acceptance
+criteria, plus facts and audience for copy, and return unresolved decisions to
+Reasoning. Use Reasoning for substantive technical review and Product for
+user-facing review; both are Opus, in a session that did not write the change.
 
 Check recent usage when it could affect model selection:
 `~/.agents/skills/pr-review/scripts/agent-usage` prints the weekly allowance

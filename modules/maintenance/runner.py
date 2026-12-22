@@ -390,7 +390,7 @@ class Runner:
         evidence = self.log.read_text()[-24000:]
         self.status("repairing")
         self.write_diff(self.base)
-        self.agent("repair", f"""Implementation bucket, {self.models['repair']}.
+        self.agent("repair", f"""Dependency repair, {self.models['repair']}.
 Repair the dependency update in {self.checkout}. The trusted wrapper owns
 checks, commits, PRs, merging and deployment. Do not perform those operations.
 You have file tools only and cannot run commands. The diff against {self.base}
@@ -577,7 +577,7 @@ Run unslop on issue text. Report uncertainty as an issue.""", schema)
 It checks only that you can sign in and read this checkout. Read .git/HEAD and
 find the full commit id of the branch it names, under .git/refs/heads or in
 .git/packed-refs. Do not edit files, contact any service, or launch other agents."""
-            reply = self.agent("repair", f"Implementation bucket, {self.models['repair']}.\n{task}\n"
+            reply = self.agent("repair", f"Dependency repair, {self.models['repair']}.\n{task}\n"
                                "Reply with that commit id.")
             if self.git("status", "--porcelain") or self.git("rev-parse", "HEAD") != head:
                 raise MaintenanceError("The repair agent changed the checkout during preflight")

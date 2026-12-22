@@ -7,15 +7,20 @@ the newest generally available Neon that the client exposes.
 
 | Bucket | Work | Model |
 | --- | --- | --- |
-| Reasoning | Architecture, high-level thinking, hard debugging, investigations | Opus 5.6, high |
-| Product | UI implementation, UX, product copy, API design | Opus 5.6, high |
-| Implementation | Substantial coding, refactors, tests after design decisions | Neon, high |
+| Reasoning | Architecture, high-level thinking, hard debugging, heavy performance optimization, investigations | Opus 5.6, high |
+| Product | UI implementation, UX, API design | Opus 5.6, high |
+| Implementation | Substantial coding, refactors, tests after design decisions | Opus 5.6, medium |
+| Business | Product and marketing copy, business workflows across apps, written status reports | Neon, high |
 | Routine | Small implementations and transformations with settled instructions | Neon, medium |
 
 The catalog has two models: Anthropic's Opus 5.6 and Google's Gemini Neon. Opus
-takes the complex work and Neon takes everything below it. Do not select
-Fable, Sonnet, another Opus version, any OpenAI model, or another Gemini model
-without Felipe's request.
+takes design, coding, and review. Neon takes business work, copy, and routine
+execution. Do not select Fable, Sonnet, another Opus version, any OpenAI model,
+or another Gemini model without Felipe's request.
+
+Give Neon the facts, audience, and limits for copy; it chooses the wording.
+Labels and short UI text stay with the Product task that builds the screen. The
+active agent still writes its own replies and completion reports.
 
 Neon must not choose architecture or resolve design tradeoffs. Give it clear
 instructions and acceptance criteria. Return unresolved decisions to
@@ -27,9 +32,12 @@ task or client.
 
 Reviews use Reasoning or Product as appropriate, so Opus reviews, in a fresh
 session when it also built the change. Match review effort to the consequences
-of the change, within that limit. `pr-review` may hand a review to Neon at xhigh effort when 30%
-or less of the Anthropic weekly allowance remains, or when Opus does not
-finish. That is the only automatic route from an Opus bucket to Neon.
+of the change, within that limit.
+
+Two routes move Opus work to Neon without asking. When 30% or less of the
+Anthropic weekly allowance remains, new Implementation tasks go to Neon at high
+effort and `pr-review` hands reviews to Neon at xhigh. `pr-review` also does so
+when Opus does not finish. Reasoning and Product work stays on Opus.
 
 Choose quality over speed. Both models run on subscriptions. An exhausted
 allowance means waiting or using the other model where it suits the task;

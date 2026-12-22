@@ -190,8 +190,8 @@ one repair attempt from the newest Neon at high effort through `agy`; Opus 5.6
 independently reviews the final changes at high effort through `claude`. Both
 use Felipe's existing subscription logins. Missing models, expired
 authentication, and quota failures stop the run; there is no paid API or AI
-credit fallback. Models follow the bucket catalog, with the reviewer id pinned
-in `modules/maintenance.nix`.
+credit fallback. Neon keeps the repair so that Opus does not review its
+own fix. The reviewer id is pinned in `modules/maintenance.nix`.
 
 Agents run as Felipe in temporary systemd services with a private PID
 namespace and a read-only system. They get file tools only and run no

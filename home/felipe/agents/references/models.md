@@ -1,7 +1,8 @@
 # Model selection and usage limits
 
-The four buckets in the global instructions are the current routing policy.
-Opus 5.6 holds Reasoning and Product. Neon holds Implementation and Routine.
+The five buckets in the global instructions are the current routing policy.
+Opus 5.6 holds Reasoning, Product, and Implementation. Neon holds Business and
+Routine.
 Use the model and effort for the task's bucket. Opus runs at high or
 medium, never xhigh or above. Explicit user restrictions still apply.
 
@@ -23,14 +24,16 @@ time with any cached figure. Missing, expired, or stale data means unknown,
 not exhausted or unlimited. When usage is unknown, follow the bucket table,
 and disclose the uncertainty if it affects the decision.
 
-PR review is the one automatic route. The `pr-review` skill sends reviews to
-Opus. Neon at xhigh effort takes the review when 30% or less of the
-Anthropic week remains, or when Opus does not finish. Other delegation
-stays a judgment made with this guidance.
+Two routes are automatic. The `pr-review` skill sends reviews to Opus; Neon at
+xhigh effort takes the review when 30% or less of the Anthropic week remains,
+or when Opus does not finish. New Implementation tasks go to Neon at high
+effort under the same 30% limit, unless less of the Google week remains. No
+script enforces that one, so run `agent-usage` before delegating substantial
+Implementation work. Other delegation stays a judgment made with this guidance.
 
 A low allowance does not move Reasoning or Product work to Neon. When the
 Anthropic allowance is spent, wait for the reset or ask Felipe. When the
-Google allowance is spent, Opus may take Implementation work that cannot
+Google allowance is spent, Opus may take Business or Routine work that cannot
 wait. Keep a healthy ongoing worker on its task. On a confirmed quota
 failure, preserve its progress and hand off or report the reset time, then
 continue independent work. Automatic paid overages remain disabled:
@@ -39,13 +42,17 @@ overrides can specify a model, reserve, or restriction.
 
 ## Scope and review
 
+Business covers copy, workflows across business apps, and written status
+reports. Neon chooses the wording and the caller checks the facts. Sending or
+publishing the result needs its own authorization.
+
 Routine executes settled instructions with acceptance criteria. It can
 implement a small script or an agreed data transformation. Neon cannot make
 high-level decisions, design architecture, or perform substantive review
 outside the `pr-review` fallback. Return such decisions to Reasoning.
 
 Reviews use the appropriate task bucket. Since Opus holds both review
-buckets, independence comes from a fresh session that did not write the
+buckets and writes most code, independence comes from a fresh session that did not write the
 change. Poor results from Neon justify moving the task to Opus, not
 repeated attempts.
 
