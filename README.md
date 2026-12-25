@@ -23,6 +23,7 @@ modules/
   backups.nix                 Turso dumps (4h, df-dd-api daily) -> ~/backups/turso/<db>, 7-day retention
   storage-hygiene.nix         Weekly cleanup for stale T3 worktrees, dev caches, Docker, and disk high-water check
   home-automation.nix         Zigbee2MQTT, Mosquitto, Home Assistant behind Caddy on the tailnet, daily state backup
+  thermal-telemetry.nix       15s CPU/GPU/NVMe temp, power, and load logger to journald (crit auto-fsync on spikes)
 home/felipe/                  home-manager: zsh, tmux, nvim, starship, lazygit, opencode, bin scripts
   agents/                     global prompts for claude/antigravity/opencode, shared model table (models.md), vendored skills (unslop, plan-html-workflow, tstack, nyarlathotep, pr-review)
 ```

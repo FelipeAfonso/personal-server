@@ -14,6 +14,7 @@
     ../../modules/maintenance.nix
     ../../modules/storage-hygiene.nix
     ../../modules/home-automation.nix
+    ../../modules/thermal-telemetry.nix
   ];
 
   networking.hostName = "rlyeh";
