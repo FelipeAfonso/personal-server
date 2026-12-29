@@ -175,6 +175,18 @@ in
       "automation ui" = "!include automations.yaml";
       "scene ui" = "!include scenes.yaml";
       "script ui" = "!include scripts.yaml";
+      # Tells yog what stopped answering, or that it is fine again.
+      # `yog_home_authorization` ("Bearer <YOG_HOME_TOKEN>") lives in
+      # /var/lib/hass/secrets.yaml, with the rest of the state and its backup.
+      # Home Assistant refuses to start without it.
+      rest_command.yog_casa = {
+        url = "https://yog.felipeafonso.com/api/home";
+        method = "post";
+        timeout = 15;
+        headers.authorization = "!secret yog_home_authorization";
+        content_type = "application/json";
+        payload = "{{ {'id': id, 'problem': problem} | to_json }}";
+      };
     };
   };
   # First start only. After that the file belongs to Home Assistant.
