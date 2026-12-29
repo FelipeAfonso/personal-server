@@ -12,6 +12,12 @@
       # out (e.g. a reinstall), so fill it before relying on auto-join.
       tailscale-authkey = { };
       github-pat = { };
+      # jacque's sudo password on ulthar. Agents run as felipe and need to
+      # read it; usage is in home/felipe/agents/references/fleet.md.
+      ulthar-sudo-password = {
+        sopsFile = "${inputs.secrets}/ulthar-rlyeh.yaml";
+        owner = "felipe";
+      };
     };
   };
   services.tailscale.authKeyFile = config.sops.secrets.tailscale-authkey.path;

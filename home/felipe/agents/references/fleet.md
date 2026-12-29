@@ -21,9 +21,16 @@ Ulthar's user is `jacque`, never `felipe`: `ssh jacque@ulthar`. It uses
 Tailscale SSH, so the tailnet policy decides who gets in, not SSH keys.
 `jacque` logs in without a prompt. `root` prints a
 `https://login.tailscale.com/a/...` link and waits for Felipe to approve it in a
-browser, which looks like a hang. Use `jacque` with sudo instead, and ask Felipe
-for the password. It is his wife's machine and she may be gaming on it, so ask
-before a restart or heavy work.
+browser, which looks like a hang. Use `jacque` with sudo instead. On rlyeh the
+password is in `/run/secrets/ulthar-sudo-password`. Pipe it in and never print
+it:
+
+```sh
+ssh jacque@ulthar "sudo -S -p '' <command>" < /run/secrets/ulthar-sudo-password
+```
+
+It is his wife's machine and she may be gaming on it, so ask before a restart or
+heavy work.
 
 Read-only inspection is allowed. Editing, installation, and restarts on another
 machine must be included in the user's task. Report what you changed there. Do
