@@ -178,7 +178,6 @@ in
       # Tells yog what stopped answering, or that it is fine again.
       # `yog_home_authorization` ("Bearer <YOG_HOME_TOKEN>") lives in
       # /var/lib/hass/secrets.yaml, with the rest of the state and its backup.
-      # Home Assistant refuses to start without it.
       rest_command.yog_casa = {
         url = "https://yog.felipeafonso.com/api/home";
         method = "post";
@@ -189,11 +188,18 @@ in
       };
     };
   };
-  # First start only. After that the file belongs to Home Assistant.
+  # The first step is for the first start only. After that the file belongs to
+  # Home Assistant.
   systemd.services.home-assistant.preStart = ''
     if [ ! -e /var/lib/hass/.storage/http ]; then
       mkdir -p /var/lib/hass/.storage
       install -m 0600 ${httpSettings} /var/lib/hass/.storage/http
+    fi
+    # Home Assistant does not start when a `!secret` is missing. With this
+    # placeholder it does, and yog refuses the reports until the real one is in.
+    if ! grep -qs '^yog_home_authorization:' /var/lib/hass/secrets.yaml; then
+      [ -e /var/lib/hass/secrets.yaml ] || install -m 0600 /dev/null /var/lib/hass/secrets.yaml
+      echo 'yog_home_authorization: "Bearer unset"' >> /var/lib/hass/secrets.yaml
     fi
   '';
   systemd.tmpfiles.rules = [
