@@ -18,11 +18,12 @@ rlyeh or miskatonic, `ssh felipe@miskatonic` from yuggoth. A bare `ssh <host>`
 sends the local username, and the other end denies it.
 
 Ulthar's user is `jacque`, never `felipe`: `ssh jacque@ulthar`. It uses
-Tailscale SSH, which rejects `felipe` by policy. For `jacque` it may print a
-`https://login.tailscale.com/a/...` link and then wait until Felipe approves it
-in a browser. That wait looks like a hang. Run ssh in the background
-with stderr going to a file, give Felipe the link, and keep that process
-running until he approves it.
+Tailscale SSH, so the tailnet policy decides who gets in, not SSH keys.
+`jacque` logs in without a prompt. `root` prints a
+`https://login.tailscale.com/a/...` link and waits for Felipe to approve it in a
+browser, which looks like a hang. Use `jacque` with sudo instead, and ask Felipe
+for the password. It is his wife's machine and she may be gaming on it, so ask
+before a restart or heavy work.
 
 Read-only inspection is allowed. Editing, installation, and restarts on another
 machine must be included in the user's task. Report what you changed there. Do
