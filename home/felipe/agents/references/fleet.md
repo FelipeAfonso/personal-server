@@ -8,7 +8,7 @@ resolve through MagicDNS. Prefer names over hardcoded addresses.
 | rlyeh | Always-on agent server | 100.91.212.25 | NixOS | `felipe` |
 | miskatonic | Felipe's desktop | 100.91.60.55 | CachyOS | `felipe` |
 | yuggoth | Intermittently online laptop | 100.120.128.70 | macOS | `felipeafonso` |
-| ulthar | Linux machine | 100.103.226.64 | Linux | `jacque` |
+| ulthar | Gaming desktop of Felipe's wife; Felipe maintains it over Tailscale and T3 | 100.103.226.64 | CachyOS | `jacque` |
 | necronomicon | iPhone | 100.114.0.102 | iOS | none |
 
 Each full name is `<host>.bass-pirarucu.ts.net`. SSH as the user in the
