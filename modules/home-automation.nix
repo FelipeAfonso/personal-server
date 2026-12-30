@@ -165,9 +165,14 @@ in
       "met"
       "mqtt"
       "radio_browser"
+      "samsungtv"
+      "wake_on_lan"
     ];
     config = {
       default_config = { };
+      # The Samsung integration cannot power a TV on by itself. An automation
+      # sends the magic packet through this.
+      wake_on_lan = { };
       # Any core setting here, time zone included, locks the location, language
       # and units in the UI. They are private, so onboarding sets them.
       homeassistant.time_zone = null;
