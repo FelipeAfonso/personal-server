@@ -46,5 +46,21 @@
     watchexec
     inotify-tools
     jwt-cli
+
+    # Common commands agents call without checking that they exist
+    jq
+    file
+    fd
+    unzip
+    zip
+    sqlite
+    openssl
+    libxml2 # xmllint
+    poppler-utils # pdftotext, pdftoppm, pdfinfo
+    dnsutils # dig
+    bc
+    lsof
+    psmisc # fuser
+    usbutils # lsusb
   ];
 }

@@ -1,4 +1,4 @@
-{ ... }:
+{ pkgs, ... }:
 
 {
   # Agent CLIs (claude, agy, opencode) are deliberately NOT installed here:
@@ -11,6 +11,20 @@
   # Their installers ship generic dynamically-linked binaries, which need
   # nix-ld to run on NixOS.
   programs.nix-ld.enable = true;
+
+  # Claude Code follows $SHELL, and agents write bash. In zsh a glob with no
+  # match aborts the command and unquoted variables don't split. Managed
+  # settings reach every Claude session, T3's included, and leave the login
+  # shell alone. ~/.claude/settings.json can't hold this: Claude rewrites it.
+  environment.etc."claude-code/managed-settings.json".source =
+    (pkgs.formats.json { }).generate "claude-managed-settings.json" {
+      env.CLAUDE_CODE_SHELL = "/run/current-system/sw/bin/bash";
+    };
+
+  # NixOS only has /bin/sh, so scripts that start with #!/bin/bash don't run.
+  systemd.tmpfiles.rules = [
+    "L+ /bin/bash - - - - /run/current-system/sw/bin/bash"
+  ];
 
   # Available for agents to self-isolate risky runs. Cap BuildKit cache size
   # continuously; unused images and stale build cache are pruned weekly by

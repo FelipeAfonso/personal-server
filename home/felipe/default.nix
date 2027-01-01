@@ -82,6 +82,10 @@ in
     initContent = builtins.readFile ./zsh/init.zsh;
   };
 
+  # Felipe's shell is zsh. This gives Claude Code's bash (modules/agents.nix)
+  # the same session variables and PATH when its parent process lacks them.
+  programs.bash.enable = true;
+
   programs.tmux = {
     enable = true;
     extraConfig = builtins.readFile ./tmux/tmux.conf + ''
