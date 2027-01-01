@@ -25,11 +25,11 @@
   services.smartd.enable = true;
   # Read everything back once a month and verify checksums. Power cuts can
   # damage data that nothing reads for weeks. One mount covers all subvolumes.
-  # 08:00 stays clear of the Sunday maintenance and hygiene runs.
+  # It runs at idle priority, so overlapping the Sunday jobs is fine.
   services.btrfs.autoScrub = {
     enable = true;
     fileSystems = [ "/" ];
-    interval = "*-*-01 08:00:00";
+    interval = "monthly";
   };
   services.journald.settings.Journal = {
     SystemMaxUse = "500M";
