@@ -83,8 +83,15 @@ in
   };
 
   # Felipe's shell is zsh. This gives Claude Code's bash (modules/agents.nix)
-  # the same session variables and PATH when its parent process lacks them.
-  programs.bash.enable = true;
+  # the session variables, such as GOPATH, when its parent process lacks them.
+  # PATH still comes from the parent. bashrcExtra runs before the generated
+  # .bashrc returns for non-interactive shells, which is how Claude reads it.
+  programs.bash = {
+    enable = true;
+    bashrcExtra = ''
+      . "${config.home.sessionVariablesPackage}/etc/profile.d/hm-session-vars.sh"
+    '';
+  };
 
   programs.tmux = {
     enable = true;
