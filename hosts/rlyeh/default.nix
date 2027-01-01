@@ -22,6 +22,13 @@
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
 
+  # Reboot after a hang instead of staying down until someone presses the
+  # button. PID 1 feeds the SP5100 hardware watchdog; if it stops for 30 s, the
+  # board resets. A kernel panic reboots after 10 s. Neither helps after a power
+  # cut: that needs "restore on AC power loss" in the firmware setup.
+  systemd.settings.Manager.RuntimeWatchdogSec = "30s";
+  boot.kernel.sysctl."kernel.panic" = 10;
+
   users.users.felipe = {
     isNormalUser = true;
     extraGroups = [ "wheel" "docker" ];
